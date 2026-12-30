@@ -78,8 +78,7 @@ int engine(){
   }
   if(power.woke){power.woke=false;check=now+750;scan=0;midi.ctl=Control();}
   if(now>=check&&!ending&&!power.sleeping){
-   auto rate=v.rate;audio.check(v);
-   if(rate!=v.rate)update();
+   audio.check(v);
    check=millis()+(audio.agg?500:2000);
   }
   if(audio.dsp.clips.exchange(0))clip=now+2000;
@@ -218,7 +217,7 @@ int main(int argc,char**argv){@autoreleasepool{
   if(auto reason=d.unavailable())puts(reason);
   if(d.enumerated&&!d.bh&&!access("/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver",F_OK))
    puts("After installing BlackHole, restart Core Audio or reboot once. If already done, check Audio MIDI Setup.");
-  printf("BlackHole %s | Scarlett %s | Korg %s\n",d.bh?"yes":"no",d.scar?"yes":"no",m.src?"yes":"no");
+  printf("BlackHole %s | Output %s | Korg %s\n",d.bh?"yes":"no",d.target?"yes":"no",m.src?"yes":"no");
   return 0;
  }
  if(cmd=="--watch")return watch();

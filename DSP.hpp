@@ -39,11 +39,12 @@ struct DSP {
    length=fade=int(b.plan.rate*.025);
   }
  }
- void process(const float*in,float*out,int n,int si=2,int so=2){
+ void process(const float*in,float*out,int n,int si=2,int so=2,float*right=nullptr,int sr=0){
+  if(!right){right=out+1;sr=so;}
   begin();
   float l=0,r=0;unsigned h=head.load(),t=tail.load();
   bool capture=visible.load();
-  for(int i=0;i<n;i++,in+=si,out+=so){
+  for(int i=0;i<n;i++,in+=si){
    Pair x{in[0],in[1]},y=banks[active].run(x);
    if(fade){
     Pair b=banks[!active].run(x);
@@ -51,7 +52,7 @@ struct DSP {
     y={y.l+(b.l-y.l)*w,y.r+(b.r-y.r)*w};
     if(!fade)active=!active;
    }
-   out[0]=y.l;out[1]=y.r;
+   out[i*so]=y.l;right[i*sr]=y.r;
    l=max(l,abs(y.l));r=max(r,abs(y.r));
    if(capture&&h-t<N)tap[h++%N]=y;
   }
@@ -76,9 +77,20 @@ struct View {
  State state;
  double rate=48000;
  // Reuse the former automatic trim field. Older engines send zero or less.
- double fixedPreampVersion=4;
+ double fixedPreampVersion=5;
  int bits=0,midi=0,clip=0,saved=0;
+ // The name and effective buffer size occupy the unused success payload.
  char status[64]="Waiting for audio";
+ void setOutput(const char*name,uint32_t frames){
+  status[0]=0;
+  strlcpy(status+1,name,59);
+  memcpy(status+60,&frames,sizeof frames);
+ }
+ uint32_t actualFrames()const{
+  uint32_t frames;
+  memcpy(&frames,status+60,sizeof frames);
+  return !status[0]&&frames?frames:state.frames;
+ }
  float spectrum[bins]{};MasterReadings readings;float levels[2]{-90,-90};
  bool unverifiedClock=false;
 };

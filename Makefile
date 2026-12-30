@@ -7,3 +7,7 @@ tests: tests.mm *.hpp
 	$(CXX) $(FLAGS) tests.mm $(LIBS) -o tests
 check: tests
 	./tests
+
+.PHONY: installer
+installer: eq
+	./package.zsh

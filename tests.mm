@@ -76,6 +76,46 @@ void controls(){
  assert([@"bad" writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:nil]);
  assert(!loadState(read));unlink("state");chdir("/");rmdir(path);
 }
+void routingTests(){
+ using U=UInt32;
+ constexpr U usb=kAudioDeviceTransportTypeUSB,internal=kAudioDeviceTransportTypeBuiltIn;
+ vector<Sink> available={{7,@"usb",usb},{8,@"built-in",internal}};
+ assert(physicalTransport(usb)&&physicalTransport(internal)&&physicalTransport(kAudioDeviceTransportTypeHDMI));
+ assert(!physicalTransport(kAudioDeviceTransportTypeAggregate)&&!physicalTransport(kAudioDeviceTransportTypeVirtual));
+ assert(findSink(available,8,11,@"usb",true)==8);
+ assert(findSink(available,7,11,nil,false)==7);
+ assert(findSink(available,11,11,@"usb",true)==7);
+ assert(!findSink(available,11,11,nil,false));
+ assert(!findSink(available,14,11,@"usb",true));
+ available.erase(available.begin());
+ assert(findSink(available,11,11,@"usb",true)==8);
+ assert(!findSink(available,11,11,@"usb",false));
+ assert(!findSink({},11,11,@"usb",true));
+ assert(supportedRate(44100)&&supportedRate(96000)&&!supportedRate(16000));
+ StereoRoute map;
+ assert(!map.map({1},1,2)&&!map.map({2},1,1)&&!map.map({8},0,1));
+ assert(map.map({4,2},5,6)&&map.left.stream==2&&map.right.offset==1);
+ assert(map.enabled(input,0)&&!map.enabled(input,1)&&!map.enabled(output,0));
+ assert(!map.enabled(output,1)&&map.enabled(output,2));
+ // Output-only device: the aggregate exposes only BlackHole on input.
+ Audio a;a.route.inputs=1;
+ float tone[]={.2f,-.4f,.5f,-.6f},loop[4]{},left[2]{},right[2]{},multi[12]{};
+ struct Buffers{U n;AudioBuffer b[3];};
+ Buffers src{1,{{2,sizeof tone,tone}}},dst{3,{{2,sizeof loop,loop},{1,sizeof left,left},{1,sizeof right,right}}};
+ auto render=[&]{
+  Audio::render(0,nullptr,(AudioBufferList*)&src,nullptr,(AudioBufferList*)&dst,nullptr,&a);
+  assert(!a.bad&&all_of(loop,loop+4,[](float v){return v==0;}));
+ };
+ assert(a.route.map({1,1},1,2));render();
+ assert(left[0]==tone[0]&&right[0]==tone[1]&&left[1]==tone[2]&&right[1]==tone[3]);
+ dst.n=2;dst.b[1]={6,sizeof multi,multi};
+ assert(a.route.map({6},5,3));render();
+ for(int i=0;i<12;i++)assert(multi[i]==(i%6==4?tone[i/6*2]:i%6==2?tone[i/6*2+1]:0));
+ dst.b[1].mDataByteSize-=4;
+ Audio::render(0,nullptr,(AudioBufferList*)&src,nullptr,(AudioBufferList*)&dst,nullptr,&a);
+ assert(a.bad);
+ puts("Output selection, recovery, isolation and channel mapping PASS");
+}
 void signalTests(){
  NSDictionary* composition=@{@"subdevices":@[
   @{@"uid":@"Scarlett",@"drift":@0},@{@"uid":@"BH",@"drift":@1}]};
@@ -290,7 +330,7 @@ int main(int argc,char**argv){@autoreleasepool{
    terminal.paint(screen,v,false);
   }
  }else if(argc==2&&string(argv[1])=="--views"){
-  View v;v.state.index=4;v.state.p=v.state.original();v.midi=2;v.bits=24;v.status[0]=0;
+  View v;v.state.index=4;v.state.p=v.state.original();v.midi=2;v.bits=24;v.setOutput("USB Stereo",256);
   v.levels[0]=-20;v.levels[1]=-16;v.readings={{-5.2,-3.1},.82,.3};
   for(int i=0;i<bins;i++)v.spectrum[i]=-48+16*sin(.15*i)+10*cos(.34*i);
   Screen screen;
@@ -302,5 +342,5 @@ int main(int argc,char**argv){@autoreleasepool{
    puts("\f");
   }
  }else if(argc>1)bench(atoi(argv[1]));
- else{controls();signalTests();stress();layout();puts("PASS");}
+ else{controls();routingTests();signalTests();stress();layout();puts("PASS");}
 }}

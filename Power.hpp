@@ -12,7 +12,7 @@ struct Power {
  static void notify(void*ctx,io_service_t,natural_t event,void*token){
   Power&p=*static_cast<Power*>(ctx);
   if(event==kIOMessageSystemWillSleep){
-   p.sleeping=true;p.audio.close();p.audio.remember();
+   p.sleeping=true;p.audio.close();
    strcpy(p.view.status,"Sleeping");
   }
   if(event==kIOMessageSystemWillSleep||event==kIOMessageCanSystemSleep)

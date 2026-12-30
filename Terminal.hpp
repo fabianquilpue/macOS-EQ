@@ -78,8 +78,8 @@ struct Screen {
   }else{
    a.push_back(accent+"macOS EQ  "+styles[style]+"  "+state+"  "+midi);
    if(style!=Spectrum||v.status[0]){
-    a.push_back(v.status[0]?red+v.status:green+"Scarlett 2i2 USB   "+fmt("%.0f Hz   %d frames",v.rate,s.frames)+(v.bits?fmt("   %d bit",v.bits):""));
-    if(!v.status[0]&&v.unverifiedClock)a.back()+=yellow+"  Drift unverified";
+    a.push_back(v.status[0]?red+v.status:green+(v.status[1]?string(v.status+1):"Stereo output")+fmt("  %.0f Hz  %u frames",v.rate,v.actualFrames())+(v.bits?fmt("  %d bit",v.bits):""));
+    if(!v.status[0]&&v.unverifiedClock)a.back()+=yellow+"  Drift ?";
    }
   }
   int sh=0,ch=0,fh=0;

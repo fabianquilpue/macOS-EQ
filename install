@@ -4,6 +4,10 @@ cd "${0:A:h}"
 if [[ ! -x ./eq ]]; then make; fi
 if [[ ${1:-} != --local && ! -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ]]; then
  if ! ./eq --probe | grep -q 'BlackHole yes'; then
+  if [[ ! -x /usr/local/bin/brew ]]; then
+   echo "Install BlackHole 2ch from https://existential.audio/blackhole/ and run this installer again."
+   exit 1
+  fi
   /usr/local/bin/brew install --cask blackhole-2ch
  fi
 fi

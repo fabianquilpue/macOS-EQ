@@ -48,7 +48,7 @@ def close_tui(ui, key):
     os.close(fd)
     os.close(slave)
 
-if b'BlackHole no | Scarlett no | Korg no' not in run('--probe') or running() or (root/'state').exists():
+if b'BlackHole no | Output no | Korg no' not in run('--probe') or running() or (root/'state').exists():
     raise SystemExit('Needs an unused, offline profile')
 marker = root / 'stopped'
 saved = marker.read_bytes() if marker.exists() else None

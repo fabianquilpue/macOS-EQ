@@ -65,72 +65,139 @@ Drift configureDrift(ID aggregate,NSString* target){
  return compositionDrift(config,target);
 }
 
+NSString* const journal=@"route";
+bool physicalTransport(UInt32 transport){
+ switch(transport){
+  case kAudioDeviceTransportTypeBuiltIn:
+  case kAudioDeviceTransportTypeUSB:
+  case kAudioDeviceTransportTypeThunderbolt:
+  case kAudioDeviceTransportTypeFireWire:
+  case kAudioDeviceTransportTypePCI:
+  case kAudioDeviceTransportTypeHDMI:
+  case kAudioDeviceTransportTypeDisplayPort:
+  case kAudioDeviceTransportTypeBluetooth:
+  case kAudioDeviceTransportTypeBluetoothLE:
+  case kAudioDeviceTransportTypeAVB:return true;
+  default:return false;
+ }
+}
+struct Sink {
+ ID id;
+ NSString* identity;
+ UInt32 transport;
+};
+ID findSink(const vector<Sink>&sinks,ID current,ID bh,NSString* saved,bool recovering){
+ // A deliberate selection always wins. Never bridge an unknown virtual route.
+ if(current!=bh){
+  for(const auto&d:sinks)if(d.id==current)return d.id;
+  return 0;
+ }
+ if(!saved.length)return 0;
+ for(const auto&d:sinks)if([d.identity isEqual:saved])return d.id;
+ if(recovering){
+  for(const auto&d:sinks)if(d.transport==kAudioDeviceTransportTypeBuiltIn)return d.id;
+  if(!sinks.empty())return sinks.front().id;
+ }
+ return 0;
+}
 struct Devices {
- ID bh=0,scar=0,internal=0;
+ ID bh=0,target=0,current=0;
  bool enumerated=false;
+ vector<Sink> sinks;
  const char* unavailable()const{
-  if(!enumerated)return "Core Audio returned no devices - run eq --probe";
+  if(!enumerated)return "No Core Audio devices visible";
   if(!bh){
    if(access("/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver",F_OK))
     return "Missing BlackHole 2ch";
    return "BlackHole installed but not listed - reload Core Audio";
   }
-  return scar?nullptr:"Missing Scarlett 2i2";
+  return target?nullptr:"Choose a physical stereo output in macOS Sound";
  }
  Devices(bool show=false){
+  current=get<ID>(sys,def);
   for(auto id:ids()){
    enumerated=true;
-   NSString*n=label(id);
-   if(show)printf("Audio: %s %.0f Hz\n",n.UTF8String,get<double>(id,rateKey));
-   if([uid(id) isEqual:@"BlackHole2ch_UID"]||[n isEqual:@"BlackHole 2ch"])bh=id;
-   if([n localizedCaseInsensitiveContainsString:@"Scarlett 2i2"])scar=id;
-   if(get<UInt32>(id,kAudioDevicePropertyTransportType)==kAudioDeviceTransportTypeBuiltIn&&!ids(id,kAudioDevicePropertyStreams,output).empty())internal=id;
+   NSString*n=label(id),*identity=uid(id);
+   if(show)printf("Audio: %s %.0f Hz%s\n",n.UTF8String?:"?",get<double>(id,rateKey),current==id?" (default)":"");
+   if([identity isEqual:@"BlackHole2ch_UID"]||[n isEqual:@"BlackHole 2ch"]){bh=id;continue;}
+   UInt32 transport=get<UInt32>(id,kAudioDevicePropertyTransportType);
+   if(!identity.length||!physicalTransport(transport)||!get<UInt32>(id,kAudioDevicePropertyDeviceIsAlive))continue;
+   if(!ids(id,kAudioDevicePropertyStreams,output).empty())sinks.push_back({id,identity,transport});
   }
+  NSString* saved=current==bh?[NSString stringWithContentsOfFile:journal encoding:NSUTF8StringEncoding error:nil]:nil;
+  target=findSink(sinks,current,bh,saved,false);
+  if(show&&target)printf("EQ output: %s\n",label(target).UTF8String?:"Audio device");
  }
 };
-NSString* const journal=@"route";
 bool restore(){
  NSString*old=[NSString stringWithContentsOfFile:journal encoding:NSUTF8StringEncoding error:nil];
  if(!old)return true;
  Devices d;ID now=get<ID>(sys,def);
  if(!now)return false;
  if(now==d.bh){
-  ID target=d.scar?:d.internal;
-  for(auto i:ids())if([uid(i) isEqual:old])target=i;
-  if(!target||target==d.bh||!put(sys,def,target))return false;
+  ID target=findSink(d.sinks,now,d.bh,old,true);
+  if(!target||target==d.bh)return false;
+  if(get<ID>(sys,def)==d.bh&&!put(sys,def,target))return false;
   for(int i=0;i<40&&get<ID>(sys,def)==d.bh;i++)usleep(10000);
   if(get<ID>(sys,def)==d.bh)return false;
  }
  unlink("route");return true;
 }
+
+struct Channel {
+ UInt32 stream,offset,stride;
+};
+struct StereoRoute {
+ Channel left{1,0,2},right{1,1,2};
+ UInt32 inputs=2,outputs=2;
+ bool map(const vector<UInt32>&widths,UInt32 l,UInt32 r){
+  if(!l||!r||l==r)return false;
+  outputs=1+widths.size(); // stream zero is BlackHole and must remain silent
+  auto locate=[&](UInt32 channel,Channel&out){
+   for(unsigned i=0;i<widths.size();i++){
+    if(channel<=widths[i]){out={i+1,channel-1,widths[i]};return true;}
+    channel-=widths[i];
+   }
+   return false;
+  };
+  return locate(l,left)&&locate(r,right);
+ }
+ bool enabled(UInt32 scope,UInt32 stream)const{
+  return scope==input?stream==0:stream==left.stream||stream==right.stream;
+ }
+};
+bool floatStream(const AudioStreamBasicDescription&f){
+ return f.mFormatID==kAudioFormatLinearPCM&&(f.mFormatFlags&kAudioFormatFlagIsFloat)&&
+  f.mBitsPerChannel==32&&f.mChannelsPerFrame&&f.mBytesPerFrame==4*f.mChannelsPerFrame;
+}
+bool supportedRate(double r){
+ return r==44100||r==48000||r==88200||r==96000;
+}
 struct Audio {
  DSP dsp;
- ID agg=0,bh=0,scar=0;AudioDeviceIOProcID proc=nullptr;
- unsigned last=0,stale=0;
+ ID agg=0,bh=0,target=0;AudioDeviceIOProcID proc=nullptr;
+ StereoRoute route;
+ unsigned last=0,stale=0,frames=0;
  atomic<bool> bad{false};
- bool routed=false,paused=false;
- NSString* expected=nil;
- void remember(){
-  ID current=get<ID>(sys,def);
-  if(current&&current!=bh)expected=uid(current);
- }
- bool outputChanged(){
-  if(!expected)return false;
-  NSString*current=uid(get<ID>(sys,def));
-  if(!current||[current isEqual:expected])return false;
-  // If the expected device vanished, Core Audio may have selected a fallback.
-  for(ID id:ids())if([uid(id) isEqual:expected])return true;
-  return false;
- }
+ bool routed=false;
  static OSStatus render(ID,const AudioTimeStamp*,const AudioBufferList*in,const AudioTimeStamp*,AudioBufferList*out,const AudioTimeStamp*,void*ctx){
   auto&a=*static_cast<Audio*>(ctx);
+  const auto&map=a.route;
   for(unsigned i=0;i<out->mNumberBuffers;i++){
    auto&b=out->mBuffers[i];if(b.mData)memset(b.mData,0,b.mDataByteSize);
   }
-  if(in->mNumberBuffers==2&&out->mNumberBuffers==2){
-   auto&src=in->mBuffers[0];auto&dst=out->mBuffers[1];
-   if(src.mData&&dst.mData&&src.mData!=dst.mData&&src.mNumberChannels==2&&dst.mNumberChannels==2&&src.mDataByteSize==dst.mDataByteSize){
-    a.dsp.process((float*)src.mData,(float*)dst.mData,src.mDataByteSize/8);return 0;
+  if(in->mNumberBuffers==map.inputs&&out->mNumberBuffers==map.outputs){
+   const auto&src=in->mBuffers[0];
+   UInt32 n=src.mDataByteSize/8;
+   auto destination=[&](Channel c)->float*{
+    auto&b=out->mBuffers[c.stream];
+    if(!b.mData||b.mData==src.mData||b.mNumberChannels!=c.stride||b.mDataByteSize!=n*4*c.stride)return nullptr;
+    return static_cast<float*>(b.mData)+c.offset;
+   };
+   float*l=destination(map.left),*r=destination(map.right);
+   if(n&&src.mData&&src.mNumberChannels==2&&src.mDataByteSize==8*n&&l&&r&&l!=r){
+    a.dsp.process(static_cast<const float*>(src.mData),l,n,2,map.left.stride,r,map.right.stride);
+    return 0;
    }
   }
   a.bad=true;return 0;
@@ -144,18 +211,18 @@ struct Audio {
  }
  ~Audio(){close();}
  bool start(View&v){
-  Devices d;bh=d.bh;scar=d.scar;
+  Devices d;bh=d.bh;target=d.target;
   auto fail=[&](const char*s){strlcpy(v.status,s,sizeof v.status);close();return false;};
   if(auto reason=d.unavailable()){v.bits=0;return fail(reason);}
-  ID old=get<ID>(sys,def);
+  ID old=d.current;
   if(!old)return fail("No default output");
-  double rate=v.rate;
-  for(auto id:{scar,bh}){
-   if(get<double>(id,rateKey)!=rate&&!put(id,rateKey,rate))return fail("Sample rate unavailable");
-   for(int i=0;i<60&&get<double>(id,rateKey)!=rate;i++)usleep(10000);
-   if(get<double>(id,rateKey)!=rate)return fail("Waiting for sample rate");
-  }
-  NSString*b=uid(bh),*s=uid(scar);
+  double rate=get<double>(target,rateKey);
+  if(!supportedRate(rate))return fail("Set output to 44.1, 48, 88.2 or 96 kHz in Audio MIDI Setup");
+  if(get<double>(bh,rateKey)!=rate&&!put(bh,rateKey,rate))return fail("BlackHole sample rate unavailable");
+  for(int i=0;i<60&&get<double>(bh,rateKey)!=rate;i++)usleep(10000);
+  if(get<double>(bh,rateKey)!=rate)return fail("Waiting for BlackHole sample rate");
+  if(v.rate!=rate){v.rate=rate;dsp.publish(Plan(v.state,rate));}
+  NSString*b=uid(bh),*s=uid(target);
   if(!b||!s||[s isEqual:b])return fail("Invalid device identity");
   NSDictionary*spec=@{@"name":@"macOS EQ",@"uid":[NSUUID UUID].UUIDString,@"private":@YES,@"stacked":@NO,@"master":s,
    @"subdevices":@[@{@"uid":b,@"drift":@1},@{@"uid":s,@"drift":@0}]};
@@ -166,39 +233,58 @@ struct Audio {
   // Core Audio applies the clock selection asynchronously.
   for(int i=0;i<50;i++){
    if([label(agg,kAudioAggregateDevicePropertyMainSubDevice) isEqual:s])break;
-   if(i==49)return fail("Scarlett clock selection failed");
+   if(i==49)return fail("Output clock selection failed");
    usleep(10000);
   }
   auto drift=configureDrift(agg,b);
   if(drift==Drift::Disabled)return fail("BlackHole drift correction disabled");
   // Some HAL versions accept the creation dictionary but omit readback.
   v.unverifiedClock=drift==Drift::Unknown;
-  for(auto scope:{input,output}){
-   auto streams=ids(agg,kAudioDevicePropertyStreams,scope);
-   if(streams.size()!=2)return fail("Unsupported stream layout");
-   for(auto i:streams){
-    auto f=get<AudioStreamBasicDescription>(i,kAudioStreamPropertyVirtualFormat);
-    if(f.mFormatID!=kAudioFormatLinearPCM||!(f.mFormatFlags&kAudioFormatFlagIsFloat)||f.mChannelsPerFrame!=2||f.mBytesPerFrame!=8)return fail("Expected stereo Float32");
-   }
-  }
-  auto outs=ids(scar,kAudioDevicePropertyStreams,output);
-  v.bits=outs.empty()?0:get<AudioStreamBasicDescription>(outs.front(),kAudioStreamPropertyPhysicalFormat).mBitsPerChannel;
-  if(get<UInt32>(agg,sizeKey)!=unsigned(v.state.frames)&&!put(agg,sizeKey,UInt32(v.state.frames)))return fail("Buffer size unavailable");
-  for(int i=0;i<40&&get<UInt32>(agg,sizeKey)!=unsigned(v.state.frames);i++)usleep(10000);
-  if(get<UInt32>(agg,sizeKey)!=unsigned(v.state.frames))return fail("Buffer size mismatch");
+  auto ins=ids(agg,kAudioDevicePropertyStreams,input);
+  auto outs=ids(agg,kAudioDevicePropertyStreams,output);
+  auto physical=ids(target,kAudioDevicePropertyStreams,output);
+  if(ins.empty()||outs.size()<2||outs.size()!=physical.size()+1||
+     ids(bh,kAudioDevicePropertyStreams,input).size()!=1||ids(bh,kAudioDevicePropertyStreams,output).size()!=1)
+   return fail("Unexpected aggregate stream order");
+  auto format=[](ID id){return get<AudioStreamBasicDescription>(id,kAudioStreamPropertyVirtualFormat);};
+  auto src=format(ins.front());
+  if(!floatStream(src)||src.mChannelsPerFrame!=2)return fail("Expected BlackHole stereo Float32");
+  route.inputs=ins.size();
+  vector<UInt32> widths;
+  for(unsigned i=1;i<outs.size();i++)widths.push_back(format(outs[i]).mChannelsPerFrame);
+  struct Speakers{UInt32 l,r;};
+  auto pair=get<Speakers>(target,kAudioDevicePropertyPreferredChannelsForStereo,output);
+  if(!pair.l&&!pair.r)pair={1,2};
+  if(!route.map(widths,pair.l,pair.r))return fail("Output needs two stereo channels");
+  for(auto c:{route.left,route.right})
+   if(!floatStream(format(outs[c.stream])))return fail("Output needs Float32 PCM streams");
+  auto bits=[&](Channel c){return get<AudioStreamBasicDescription>(physical[c.stream-1],kAudioStreamPropertyPhysicalFormat).mBitsPerChannel;};
+  v.bits=bits(route.left)==bits(route.right)?bits(route.left):0;
+  UInt32 requested=v.state.frames;
+  if(get<UInt32>(agg,sizeKey)!=requested&&put(agg,sizeKey,requested))
+   for(int i=0;i<40&&get<UInt32>(agg,sizeKey)!=requested;i++)usleep(10000);
+  frames=get<UInt32>(agg,sizeKey);
+  if(!frames||frames>DSP::N)return fail("Unsupported output buffer size");
   bad=false;last=dsp.ticks;stale=0;
   if(AudioDeviceCreateIOProcID(agg,render,this,&proc))return fail("IO registration failed");
-  // Keep the physical input and virtual output disabled.
+  // Enable only BlackHole input and the selected physical output streams.
   for(auto scope:{input,output}){
-   struct Usage{void* id;UInt32 n,on[2];} u{(void*)proc,2,{scope==input,scope==output}};
+   UInt32 count=scope==input?route.inputs:route.outputs;
+   if(scope==input&&count==1)continue;
+   UInt32 bytes=offsetof(AudioHardwareIOProcStreamUsage,mStreamIsOn)+sizeof(UInt32)*count;
+   vector<UInt32> data((bytes+3)/4);
+   void* token=(void*)proc;
+   memcpy(data.data(),&token,sizeof token);
+   size_t index=sizeof token/sizeof(UInt32);
+   data[index++]=count;
+   for(UInt32 i=0;i<count;i++)data[index+i]=route.enabled(scope,i);
    AudioObjectPropertyAddress a{kAudioDevicePropertyIOProcStreamUsage,scope,0};
-   UInt32 bytes=offsetof(Usage,on)+sizeof u.on;
-   if(AudioObjectSetPropertyData(agg,&a,0,nullptr,bytes,&u))return fail("Cannot isolate audio streams");
+   if(AudioObjectSetPropertyData(agg,&a,0,nullptr,bytes,data.data()))return fail("Cannot isolate audio streams");
   }
   if(AudioDeviceStart(agg,proc))return fail("Cannot start audio");
   for(int i=0;i<80&&dsp.ticks==last&&!bad;i++)usleep(10000);
   if(bad||dsp.ticks==last||get<double>(agg,rateKey)!=rate)return fail("No valid audio callbacks");
-  if(get<ID>(sys,def)!=old){paused=true;return fail("Output changed");}
+  if(get<ID>(sys,def)!=old){return fail("Output changed - reconnecting");}
   if(old!=bh){
    if(![uid(old) writeToFile:journal atomically:YES encoding:NSUTF8StringEncoding error:nil])return fail("Route backup failed");
    routed=true;
@@ -206,27 +292,29 @@ struct Audio {
    for(int i=0;i<40&&get<ID>(sys,def)!=bh;i++)usleep(10000);
    if(get<ID>(sys,def)!=bh)return fail("Route failed");
   }
-  v.status[0]=0;return true;
+  NSString*name=label(target)?:@"Stereo output";
+  NSMutableString*safe=[NSMutableString string];
+  for(unsigned i=0;i<name.length&&i<23;i++){
+   unichar c=[name characterAtIndex:i];
+   [safe appendFormat:@"%c",c>=32&&c<127?int(c):63];
+  }
+  v.setOutput(safe.UTF8String,frames);
+  return true;
  }
  void check(View&v){
-  if(paused)return;
   if(!agg){
    if(!restore()){strcpy(v.status,"Waiting for default output");return;}
-   if(outputChanged()){
-    paused=true;strcpy(v.status,"Output changed - restart to resume");return;
-   }
-   remember();start(v);return;
+   start(v);return;
   }
   auto now=dsp.ticks.load();stale=now==last?stale+1:0;last=now;
-  double rate=get<double>(scar,rateKey);
-  auto current=get<ID>(sys,def);
-  if(current&&current!=bh&&get<UInt32>(bh,kAudioDevicePropertyDeviceIsAlive)){
-   paused=true;close();strcpy(v.status,"Output changed - restart to resume");return;
+  ID current=get<ID>(sys,def);
+  if(current&&current!=bh){
+   close();start(v);return;
   }
-  if(!current||bad||stale>=2||get<UInt32>(agg,sizeKey)!=unsigned(v.state.frames)||rate!=v.rate||get<double>(bh,rateKey)!=rate||get<double>(agg,rateKey)!=rate||
-     !get<UInt32>(scar,kAudioDevicePropertyDeviceIsAlive)){
-   close();remember();strcpy(v.status,"Reconnecting audio");
-   if(rate==44100||rate==48000||rate==88200||rate==96000){v.rate=rate;dsp.publish(Plan(v.state,rate));}
+  if(!current||bad||stale>=2||get<UInt32>(agg,sizeKey)!=frames||
+     get<double>(target,rateKey)!=v.rate||get<double>(bh,rateKey)!=v.rate||
+     get<double>(agg,rateKey)!=v.rate||!get<UInt32>(target,kAudioDevicePropertyDeviceIsAlive)){
+   close();strcpy(v.status,"Reconnecting audio");
   }
  }
 };
