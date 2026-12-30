@@ -27,7 +27,7 @@ Keep the source folder in place if you built from source.
 Run `eq` or `~/.local/bin/eq`.
 
 - Faders adjust gain. Knobs adjust Q. S solos a band, M toggles it and R resets its gain.
-- REW / FF cycle presets, including **Cinema** for dialogue. REC overwrites Custom.
+- REW / FF cycle presets, including **Cinema** for clearer dialogue and fuller bass. REC overwrites Custom.
 - TRACK changes views. STOP bypasses the EQ. PLAY restores it.
 - Use `+` / `-` for preamp and `H` for help.
 

@@ -83,6 +83,16 @@ void controls(){
  assert(loadState(read)&&read.index==customIndex&&read.custom.manual==-3&&!read.modified());
  read.index=12;read.p=read.original();
  assert(save(read)&&loadState(read)&&string(names[read.index])=="Cinema"&&!read.modified());
+ Record prior{};prior.version=4;prior.state.index=12;prior.state.p.manual=-4;
+ prior.state.has=1;prior.state.custom.g[3]=3.25;
+ copy_n(previousFactory[12],8,prior.state.p.g);
+ for(bool edited:{false,true}){
+  if(edited)prior.state.p.g[0]=1.25;
+  prior.checksum=prior.sum();
+  assert(([[NSData dataWithBytes:&prior length:sizeof prior] writeToFile:@"state" atomically:YES]));
+  assert(loadState(read)&&read.p.manual==-4&&read.custom.g[3]==3.25);
+  assert(read.p.g[0]==(edited?1.25:3)&&read.p.g[1]==(edited?-.5:2));
+ }
  read.p.manual=0;assert(save(read)&&loadState(read)&&read.p.manual==0);
  assert([@"bad" writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:nil]);
  assert(!loadState(read));unlink("state");chdir("/");rmdir(path);
@@ -196,13 +206,13 @@ void signalTests(){
  for(double rate:{44100,48000,88200,96000})for(int i=0;i<factoryCount;i++){
   s={};s.index=i;s.p=s.original();Plan p(s,rate);
   if(string(names[i])=="Cinema"){
-   assert(p.db(2000)>2.5&&p.db(250)<-1&&p.maxBoost()<4);
-   assert(abs(p.db(63))<.25&&abs(p.db(8000))<.5&&abs(p.db(16000))<.15);
-   if(rate==48000)printf("Cinema 63/250/2000/8000/16000 Hz: %.2f %.2f %.2f %.2f %.2f dB\n",p.db(63),p.db(250),p.db(2000),p.db(8000),p.db(16000));
+   assert(p.db(63)>3&&p.db(125)>2&&abs(p.db(250))<.5);
+   assert(p.db(2000)>2&&p.db(4000)>1.5&&abs(p.db(8000))<1&&abs(p.db(16000))<.25);
+   if(rate==48000)printf("Cinema 63/125/250/2000/8000/16000 Hz: %.2f %.2f %.2f %.2f %.2f %.2f dB\n",p.db(63),p.db(125),p.db(250),p.db(2000),p.db(8000),p.db(16000));
   }
   double peak=0;
   for(double f=1;f<rate/2;f*=1.0005)peak=max(peak,p.db(f));
-  assert(abs(peak-p.maxBoost())<.002);
+  assert(abs(peak-p.maxBoost())<.002&&peak<3.5&&s.p.manual==-6);
  }
  s={};fill_n(s.p.g,8,12);fill_n(s.p.q,8,.3);assert(Plan(s).maxBoost()>30&&abs(20*log10(Plan(s).scale)+6)<.001);
  double phase=0,jump=0,prev=0;

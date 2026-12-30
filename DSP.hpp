@@ -94,7 +94,7 @@ struct View {
  State state;
  double rate=48000;
  // Reuse the former automatic trim field. Older engines send zero or less.
- double protocolVersion=7;
+ double protocolVersion=8;
  int bits=0,midi=0,clip=0,saved=0;
  // The name and effective buffer size occupy the unused success payload.
  char status[64]="Waiting for audio";

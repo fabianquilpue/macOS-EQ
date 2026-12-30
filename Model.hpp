@@ -9,12 +9,22 @@
 using namespace std;
 constexpr int hz[]={63,125,250,500,1000,2000,4000,8000};
 constexpr const char* names[]={"Flat","Classical","Jazz","Acoustic","Rock","Metal","Pop","Electronic","Hip-Hop","R&B","Reggae","Latin","Cinema","Custom"};
+// Fixed centers in Hz: 63, 125, 250, 500, 1000, 2000, 4000, 8000.
 constexpr double factory[][8]={
- {},{0,1,.5,-.5,0,0,1,1.5},{1,2,1,0,-1,0,1,1.5},{.5,1,0,-.5,0,1,2,1},
- {1,3,1,-1,-1,1,2,2},{1,3,0,-2,-1,2,3,1},{-1,0,1,2,3,2,0,-1},
- {1,3,1,-2,-1,0,2,3},{1,3,2,0,-1,1,0,1},{1,3,2,0,-1,1,1,1},
- {1,3,2,1,0,-1,-1,0},{1,2,0,-1,0,1,2,2},
- {0,-.5,-1.5,-.5,1,2.5,1.5,0}};
+ {},                                      // Flat
+ { 1,   .5,   0,    0,  0,   .5,  .5,  1}, // Classical
+ { 1.5, 1.5,  .5,   0,  0,   .5,  .5,  1}, // Jazz
+ {  .5,  .5,  0,  -.5, .5,    1, 1.5,  1}, // Acoustic
+ { 2,    2,   0,   -1,  0,    1, 1.5,  1}, // Rock
+ { 2.5,  1,  -.5,  -1,  0,  1.5,   2,  1}, // Metal
+ { 1.5,  1,  -.5,   0,  1,  1.5,   1,  1}, // Pop
+ { 3,  1.5,   0,   -1,-.5,    0, 1.5,  2}, // Electronic
+ { 3,    2,   0,  -.5,  0,    1,  .5,  1}, // Hip-Hop
+ { 2,  1.5,  .5,    0, .5,    1,   0,  1}, // R&B
+ { 2.5,2.5,  .5,    0,  0,  -.5,   0, .5}, // Reggae
+ { 1.5,1.5,   0,  -.5,  0,    1, 1.5,1.5}, // Latin
+ { 3,    2,  -.5, -.5, .5,    2, 1.5, .5}  // Cinema
+};
 constexpr int factoryCount=size(factory);
 constexpr int customIndex=factoryCount;
 static_assert(size(names)==factoryCount+1);
