@@ -1,0 +1,34 @@
+#!/bin/zsh
+set -eu
+cd "${0:A:h}"
+if [[ ! -x ./eq ]]; then make; fi
+if [[ ${1:-} != --local && ! -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ]]; then
+ if ! ./eq --probe | grep -q 'BlackHole yes'; then
+  /usr/local/bin/brew install --cask blackhole-2ch
+ fi
+fi
+mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents"
+bin="$HOME/.local/bin/eq"
+if [[ -e "$bin" || -L "$bin" ]]; then
+ [[ -L "$bin" && "$(readlink "$bin")" == "$PWD/eq" ]] || { echo "Command already exists: $bin"; exit 1; }
+else
+ ln -s "$PWD/eq" "$bin"
+fi
+label=local.macos-eq.watch
+plist="$HOME/Library/LaunchAgents/$label.plist"
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+plutil -create xml1 "$tmp"
+plutil -insert Label -string "$label" "$tmp"
+plutil -insert ProgramArguments -array "$tmp"
+plutil -insert ProgramArguments.0 -string "$PWD/eq" "$tmp"
+plutil -insert ProgramArguments.1 -json '"--watch"' "$tmp"
+plutil -insert RunAtLoad -bool YES "$tmp"
+plutil -insert KeepAlive -bool YES "$tmp"
+plutil -insert ProcessType -string Interactive "$tmp"
+plutil -lint "$tmp"
+install -m 600 "$tmp" "$plist"
+if ! launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
+ launchctl bootstrap "gui/$UID" "$plist"
+fi
+echo "Installed. Run eq or ~/.local/bin/eq"

@@ -1,0 +1,60 @@
+#pragma once
+#import <Foundation/Foundation.h>
+#include "Model.hpp"
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+struct Record {
+ uint32_t version=3;
+ State state;
+ uint32_t checksum=0;
+ uint32_t sum()const{
+  uint32_t h=2166136261;
+  auto b=reinterpret_cast<const unsigned char*>(&state);
+  for(size_t i=0;i<sizeof state;i++)h=(h^b[i])*16777619;
+  return h;
+ }
+};
+bool save(const State&s){
+ Record r{};r.state=s;r.checksum=r.sum();
+ return [[NSData dataWithBytes:&r length:sizeof r] writeToFile:@"state" atomically:YES];
+}
+bool loadState(State&s){
+ NSData*d=[NSData dataWithContentsOfFile:@"state"];
+ if(!d)return access("state",F_OK)!=0;
+ Record r{};
+ if(d.length!=sizeof r)return false;
+ [d getBytes:&r length:sizeof r];
+ if(r.version<1||r.version>3||r.checksum!=r.sum())return false;
+ // The style occupies the last four bytes of the old State alignment padding.
+ static_assert(sizeof(Record)==328 && offsetof(State,style)==308);
+ if(r.version<3)r.state.style=Classic;
+ if(!r.state.valid())return false;
+ s=r.state;
+ // Preserve Custom and explicit attenuation from pre-auto-removal sessions.
+ if(r.version==1&&s.index!=12&&s.p.manual==0)s.p.manual=Patch{}.manual;
+ return true;
+}
+struct Lock {
+ int fd;
+ Lock(const char*name){
+  fd=open(name,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600);
+  if(fd>=0&&flock(fd,LOCK_EX|LOCK_NB)){close(fd);fd=-1;}
+ }
+ ~Lock(){if(fd>=0)close(fd);}
+ explicit operator bool()const{return fd>=0;}
+};
+bool running(){return !Lock("engine.lock");}
+bool channels(){
+ for(auto path:{"command","screen"}){
+  struct stat st{};
+  if(mkfifo(path,0600)&&errno!=EEXIST)return false;
+  if(lstat(path,&st)||!S_ISFIFO(st.st_mode)||st.st_uid!=getuid())return false;
+ }
+ return true;
+}
+bool message(char c){
+ int fd=open("command",O_WRONLY|O_NONBLOCK|O_CLOEXEC);
+ if(fd<0)return false;
+ bool ok=write(fd,&c,1)==1;close(fd);return ok;
+}
