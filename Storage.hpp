@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 struct Record {
- uint32_t version=3;
+ uint32_t version=4;
  State state;
  uint32_t checksum=0;
  uint32_t sum()const{
@@ -25,14 +25,19 @@ bool loadState(State&s){
  Record r{};
  if(d.length!=sizeof r)return false;
  [d getBytes:&r length:sizeof r];
- if(r.version<1||r.version>3||r.checksum!=r.sum())return false;
+ if(r.version<1||r.version>4||r.checksum!=r.sum())return false;
  // The style occupies the last four bytes of the old State alignment padding.
  static_assert(sizeof(Record)==328 && offsetof(State,style)==308);
  if(r.version<3)r.state.style=Classic;
+ // Before Cinema, the optional Custom preset occupied slot 12.
+ if(r.version<=3&&r.state.index>=12){
+  if(r.state.index!=12||r.state.has!=1)return false;
+  r.state.index=customIndex;
+ }
  if(!r.state.valid())return false;
  s=r.state;
  // Preserve Custom and explicit attenuation from pre-auto-removal sessions.
- if(r.version==1&&s.index!=12&&s.p.manual==0)s.p.manual=Patch{}.manual;
+ if(r.version==1&&s.index!=customIndex&&s.p.manual==0)s.p.manual=Patch{}.manual;
  return true;
 }
 struct Lock {

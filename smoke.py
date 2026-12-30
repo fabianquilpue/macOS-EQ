@@ -1,8 +1,10 @@
 """Process tests for a development host with no visible audio or MIDI hardware."""
-import fcntl, os, pty, select, signal, struct, subprocess, termios, time
+import tempfile, fcntl, os, pty, select, signal, struct, subprocess, termios, time
 from pathlib import Path
 
-root = Path.home() / 'Library/Application Support/macOS EQ'
+profile = tempfile.TemporaryDirectory(prefix='macos-eq-smoke-')
+os.environ['CFFIXED_USER_HOME'] = profile.name
+root = Path(profile.name) / 'Library/Application Support/macOS EQ'
 def run(*args):
     return subprocess.check_output(['./eq', *args])
 
@@ -48,7 +50,8 @@ def close_tui(ui, key):
     os.close(fd)
     os.close(slave)
 
-if b'BlackHole no | Output no | Korg no' not in run('--probe') or running() or (root/'state').exists():
+probe = run('--probe')
+if not (root/'command').is_fifo() or b'BlackHole unknown | Output unknown' not in probe or b'Korg yes' in probe or running() or (root/'state').exists():
     raise SystemExit('Needs an unused, offline profile')
 marker = root / 'stopped'
 saved = marker.read_bytes() if marker.exists() else None
@@ -78,6 +81,18 @@ try:
     time.sleep(2.5)
     assert running() and int(lock.read_text()) != pid
     print('Guard restart after SIGKILL PASS')
+    pid = int(lock.read_text())
+    assert os.getsid(pid) == guard.pid
+    os.kill(pid, signal.SIGKILL)
+    for _ in range(60):
+        if not running():
+            break
+        time.sleep(.01)
+    assert not running()
+    run('--stop')
+    assert guard.wait(timeout=4)==0 and not running()
+    assert int(lock.read_text())==pid
+    print('Stop during crash recovery PASS')
     run('--stop')
     assert guard.wait(timeout=5) == 0 and not running()
     marker.unlink(missing_ok=True)

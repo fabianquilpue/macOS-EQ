@@ -8,12 +8,16 @@
 #include <iterator>
 using namespace std;
 constexpr int hz[]={63,125,250,500,1000,2000,4000,8000};
-constexpr const char* names[]={"Flat","Classical","Jazz","Acoustic","Rock","Metal","Pop","Electronic","Hip-Hop","R&B","Reggae","Latin","Custom"};
+constexpr const char* names[]={"Flat","Classical","Jazz","Acoustic","Rock","Metal","Pop","Electronic","Hip-Hop","R&B","Reggae","Latin","Cinema","Custom"};
 constexpr double factory[][8]={
  {},{0,1,.5,-.5,0,0,1,1.5},{1,2,1,0,-1,0,1,1.5},{.5,1,0,-.5,0,1,2,1},
  {1,3,1,-1,-1,1,2,2},{1,3,0,-2,-1,2,3,1},{-1,0,1,2,3,2,0,-1},
  {1,3,1,-2,-1,0,2,3},{1,3,2,0,-1,1,0,1},{1,3,2,0,-1,1,1,1},
- {1,3,2,1,0,-1,-1,0},{1,2,0,-1,0,1,2,2}};
+ {1,3,2,1,0,-1,-1,0},{1,2,0,-1,0,1,2,2},
+ {0,-.5,-1.5,-.5,1,2.5,1.5,0}};
+constexpr int factoryCount=size(factory);
+constexpr int customIndex=factoryCount;
+static_assert(size(names)==factoryCount+1);
 struct Patch {
  double g[8]{},q[8]{1.4,1.4,1.4,1.4,1.4,1.4,1.4,1.4},manual=-6;
  int mask=255;
@@ -30,7 +34,7 @@ struct State {
  Patch p,custom;
  int index=0,has=0,bypass=0,solo=-1,frames=256,style=Classic;
  Patch original()const{
-  if(index==12)return custom;
+  if(index==customIndex)return custom;
   Patch a;copy_n(factory[index],8,a.g);return a;
  }
  bool modified()const{
@@ -38,7 +42,7 @@ struct State {
   return p.mask!=a.mask||p.manual!=a.manual||!equal(p.g,p.g+8,a.g)||!equal(p.q,p.q+8,a.q);
  }
  bool valid()const{
-  return style>=0&&style<StyleCount&&p.valid()&&custom.valid()&&(has==0||has==1)&&index>=0&&index<12+has&&
+  return style>=0&&style<StyleCount&&p.valid()&&custom.valid()&&(has==0||has==1)&&index>=0&&index<factoryCount+has&&
     solo>=-1&&solo<8&&frames>=64&&frames<=1024&&!(frames&(frames-1))&&(bypass==0||bypass==1);
  }
 };
@@ -73,9 +77,9 @@ struct Control {
     return 4;
    case 41:s.bypass=0;break;
    case 42:s.bypass=1;break;
-   case 43:case 44:s.index=(s.index+12+s.has+(c==43?-1:1))%(12+s.has);
+   case 43:case 44:s.index=(s.index+factoryCount+s.has+(c==43?-1:1))%(factoryCount+s.has);
     s.p=s.original();s.solo=-1;break;
-   case 45:s.custom=a;s.has=1;s.index=12;return 2;
+   case 45:s.custom=a;s.has=1;s.index=customIndex;return 2;
    default:return 0;
   }
   return 1;

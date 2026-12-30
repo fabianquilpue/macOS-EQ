@@ -35,7 +35,12 @@ struct Midi {
    if(!knob)mode=Mapped;
    else if(mode==Waiting)mode=Knob;
    lastCC=c;lastValue=n;
-   if(count<size(events))events[count++]={c,n};
+   if(count==size(events)){
+    // A dropped button-up must never latch a key. Re-anchor analog inputs
+    // and keep the newest complete CC when the producer outruns the UI.
+    count=0;ctl=Control();
+   }
+   events[count++]={c,n};
   });
  }
  static void read(const MIDIPacketList*l,void*ctx,void*conn){
@@ -65,13 +70,18 @@ struct Midi {
   }
   return found;
  }
+ void resetInput(){
+  lock_guard<mutex> g(lock);
+  parser={};ctl=Control();count=0;mode=Waiting;lastCC=-1;
+ }
  bool scan(bool show=false){
   if(!init())return false;
   auto e=endpoint(false,show),d=endpoint(true,show);
   bool changed=d!=dst;dst=d;
   if(e==src)return changed;
   if(src)MIDIPortDisconnectSource(in,src);
-  {lock_guard<mutex> g(lock);src=e;parser={};ctl=Control();count=0;mode=Waiting;lastCC=-1;}
+  {lock_guard<mutex> g(lock);src=e;}
+  resetInput();
   if(e&&MIDIPortConnectSource(in,e,(void*)uintptr_t(e))){lock_guard<mutex> g(lock);src=0;}
   return true;
  }

@@ -133,7 +133,8 @@ bool restore(){
  NSString*old=[NSString stringWithContentsOfFile:journal encoding:NSUTF8StringEncoding error:nil];
  if(!old)return true;
  Devices d;ID now=get<ID>(sys,def);
- if(!now)return false;
+ // Do not discard the recovery target while HAL is rebuilding its device list.
+ if(!now||!d.enumerated||!uid(now))return false;
  if(now==d.bh){
   ID target=findSink(d.sinks,now,d.bh,old,true);
   if(!target||target==d.bh)return false;
@@ -146,21 +147,44 @@ bool restore(){
 
 struct Channel {
  UInt32 stream,offset,stride;
+ UInt32 buffer=0;
 };
 struct StereoRoute {
- Channel left{1,0,2},right{1,1,2};
+ Channel left{1,0,2,1},right{1,1,2,1};
  UInt32 inputs=2,outputs=2;
  bool map(const vector<UInt32>&widths,UInt32 l,UInt32 r){
   if(!l||!r||l==r)return false;
+  if(any_of(widths.begin(),widths.end(),[](UInt32 w){return w==0||w>1024;}))return false;
   outputs=1+widths.size(); // stream zero is BlackHole and must remain silent
   auto locate=[&](UInt32 channel,Channel&out){
    for(unsigned i=0;i<widths.size();i++){
-    if(channel<=widths[i]){out={i+1,channel-1,widths[i]};return true;}
+    if(channel<=widths[i]){out={i+1,channel-1,widths[i],i+1};return true;}
     channel-=widths[i];
    }
    return false;
   };
   return locate(l,left)&&locate(r,right);
+ }
+ // Stream usage is indexed by stream, while the callback uses buffers.
+ // A non-interleaved stream may contain one mono buffer per channel.
+ bool configure(const vector<AudioStreamBasicDescription>&formats,UInt32 l,UInt32 r){
+  vector<UInt32> widths;
+  for(const auto&f:formats)widths.push_back(f.mChannelsPerFrame);
+  if(!map(widths,l,r))return false;
+  outputs=1;
+  for(unsigned i=0;i<formats.size();i++){
+   const auto&f=formats[i];
+   bool planar=f.mFormatFlags&kAudioFormatFlagIsNonInterleaved;
+   for(auto*c:{&left,&right})if(c->stream==i+1){
+    if(f.mFormatID!=kAudioFormatLinearPCM||!(f.mFormatFlags&kAudioFormatFlagIsFloat)||
+       (f.mFormatFlags&kAudioFormatFlagIsBigEndian)||f.mBitsPerChannel!=32||
+       f.mBytesPerFrame!=4*(planar?1:f.mChannelsPerFrame))return false;
+    c->buffer=outputs;
+    if(planar){c->buffer+=c->offset;c->stride=1;c->offset=0;}
+   }
+   outputs+=planar?f.mChannelsPerFrame:1;
+  }
+  return true;
  }
  bool enabled(UInt32 scope,UInt32 stream)const{
   return scope==input?stream==0:stream==left.stream||stream==right.stream;
@@ -190,12 +214,12 @@ struct Audio {
    const auto&src=in->mBuffers[0];
    UInt32 n=src.mDataByteSize/8;
    auto destination=[&](Channel c)->float*{
-    auto&b=out->mBuffers[c.stream];
+    auto&b=out->mBuffers[c.buffer];
     if(!b.mData||b.mData==src.mData||b.mNumberChannels!=c.stride||b.mDataByteSize!=n*4*c.stride)return nullptr;
     return static_cast<float*>(b.mData)+c.offset;
    };
    float*l=destination(map.left),*r=destination(map.right);
-   if(n&&src.mData&&src.mNumberChannels==2&&src.mDataByteSize==8*n&&l&&r&&l!=r){
+   if(n&&n<=DSP::N&&src.mData&&src.mNumberChannels==2&&src.mDataByteSize==8*n&&l&&r&&l!=r){
     a.dsp.process(static_cast<const float*>(src.mData),l,n,2,map.left.stride,r,map.right.stride);
     return 0;
    }
@@ -203,11 +227,11 @@ struct Audio {
   a.bad=true;return 0;
  }
  void close(){
-  if(routed)restore();
-  routed=false;
   if(proc){AudioDeviceStop(agg,proc);AudioDeviceDestroyIOProcID(agg,proc);proc=nullptr;}
   if(agg)AudioHardwareDestroyAggregateDevice(agg);
   agg=0;
+  if(routed)restore();
+  routed=false;
  }
  ~Audio(){close();}
  bool start(View&v){
@@ -221,7 +245,7 @@ struct Audio {
   if(get<double>(bh,rateKey)!=rate&&!put(bh,rateKey,rate))return fail("BlackHole sample rate unavailable");
   for(int i=0;i<60&&get<double>(bh,rateKey)!=rate;i++)usleep(10000);
   if(get<double>(bh,rateKey)!=rate)return fail("Waiting for BlackHole sample rate");
-  if(v.rate!=rate){v.rate=rate;dsp.publish(Plan(v.state,rate));}
+  v.rate=rate;
   NSString*b=uid(bh),*s=uid(target);
   if(!b||!s||[s isEqual:b])return fail("Invalid device identity");
   NSDictionary*spec=@{@"name":@"macOS EQ",@"uid":[NSUUID UUID].UUIDString,@"private":@YES,@"stacked":@NO,@"master":s,
@@ -250,14 +274,12 @@ struct Audio {
   auto src=format(ins.front());
   if(!floatStream(src)||src.mChannelsPerFrame!=2)return fail("Expected BlackHole stereo Float32");
   route.inputs=ins.size();
-  vector<UInt32> widths;
-  for(unsigned i=1;i<outs.size();i++)widths.push_back(format(outs[i]).mChannelsPerFrame);
+  vector<AudioStreamBasicDescription> formats;
+  for(unsigned i=1;i<outs.size();i++)formats.push_back(format(outs[i]));
   struct Speakers{UInt32 l,r;};
   auto pair=get<Speakers>(target,kAudioDevicePropertyPreferredChannelsForStereo,output);
   if(!pair.l&&!pair.r)pair={1,2};
-  if(!route.map(widths,pair.l,pair.r))return fail("Output needs two stereo channels");
-  for(auto c:{route.left,route.right})
-   if(!floatStream(format(outs[c.stream])))return fail("Output needs Float32 PCM streams");
+  if(!route.configure(formats,pair.l,pair.r))return fail("Expected two valid Float32 playback channels");
   auto bits=[&](Channel c){return get<AudioStreamBasicDescription>(physical[c.stream-1],kAudioStreamPropertyPhysicalFormat).mBitsPerChannel;};
   v.bits=bits(route.left)==bits(route.right)?bits(route.left):0;
   UInt32 requested=v.state.frames;
@@ -265,11 +287,12 @@ struct Audio {
    for(int i=0;i<40&&get<UInt32>(agg,sizeKey)!=requested;i++)usleep(10000);
   frames=get<UInt32>(agg,sizeKey);
   if(!frames||frames>DSP::N)return fail("Unsupported output buffer size");
+  dsp.prepare(Plan(v.state,rate));
   bad=false;last=dsp.ticks;stale=0;
   if(AudioDeviceCreateIOProcID(agg,render,this,&proc))return fail("IO registration failed");
   // Enable only BlackHole input and the selected physical output streams.
   for(auto scope:{input,output}){
-   UInt32 count=scope==input?route.inputs:route.outputs;
+   UInt32 count=scope==input?route.inputs:UInt32(outs.size());
    if(scope==input&&count==1)continue;
    UInt32 bytes=offsetof(AudioHardwareIOProcStreamUsage,mStreamIsOn)+sizeof(UInt32)*count;
    vector<UInt32> data((bytes+3)/4);
@@ -286,7 +309,9 @@ struct Audio {
   if(bad||dsp.ticks==last||get<double>(agg,rateKey)!=rate)return fail("No valid audio callbacks");
   if(get<ID>(sys,def)!=old){return fail("Output changed - reconnecting");}
   if(old!=bh){
-   if(![uid(old) writeToFile:journal atomically:YES encoding:NSUTF8StringEncoding error:nil])return fail("Route backup failed");
+   if(old!=target||![uid(old) isEqual:s])return fail("Output identity changed");
+   if(![s writeToFile:journal atomically:YES encoding:NSUTF8StringEncoding error:nil])return fail("Route backup failed");
+   if(get<ID>(sys,def)!=old){unlink("route");return fail("Output changed - reconnecting");}
    routed=true;
    if(!put(sys,def,bh))return fail("Cannot select BlackHole");
    for(int i=0;i<40&&get<ID>(sys,def)!=bh;i++)usleep(10000);

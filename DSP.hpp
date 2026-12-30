@@ -31,16 +31,32 @@ struct DSP {
  void publish(const Plan&p){
   plans[writer]=p;writer=spare.exchange(writer|4)&3;
  }
+ // Called only with the IOProc stopped. A route change starts with a clean
+ // filter history at the new rate, including any pending parameter change.
+ void prepare(const Plan&p){
+  active=fade=0;reader=0;writer=2;spare=1;
+  banks[0].plan=p;memset(banks[0].z,0,sizeof banks[0].z);
+  tail=head.load();peak[0]=peak[1]=0;clips=0;
+ }
  void begin(){
-  _mm_setcsr(_mm_getcsr()|0x8040);
   if(!fade&&(spare.load()&4)){
    reader=spare.exchange(reader)&3;
-   auto&b=banks[!active];memset(b.z,0,sizeof b.z);b.plan=plans[reader];
+   auto&old=banks[active];auto&b=banks[!active];
+   b.plan=plans[reader];
+   int same=0;
+   while(same<min(old.plan.count,b.plan.count)&&
+         !memcmp(&old.plan.f[same],&b.plan.f[same],sizeof(Coef)))same++;
+   if(same==old.plan.count&&same==b.plan.count&&old.plan.scale==b.plan.scale)return;
+   // Unchanged upstream sections see exactly the same input in both banks.
+   memcpy(b.z,old.z,same*sizeof b.z[0]);
+   memset(b.z+same,0,sizeof b.z-same*sizeof b.z[0]);
    length=fade=int(b.plan.rate*.025);
   }
  }
  void process(const float*in,float*out,int n,int si=2,int so=2,float*right=nullptr,int sr=0){
   if(!right){right=out+1;sr=so;}
+  const unsigned csr=_mm_getcsr();
+  _mm_setcsr(csr|0x8040);
   begin();
   float l=0,r=0;unsigned h=head.load(),t=tail.load();
   bool capture=visible.load();
@@ -63,6 +79,7 @@ struct DSP {
    if(p>a&&!peak[i].compare_exchange_strong(a,p)&&a<p)peak[i].store(p);
   }
   ticks.fetch_add(1);
+  _mm_setcsr(csr);
  }
 };
 static_assert(atomic<float>::is_always_lock_free&&atomic<unsigned>::is_always_lock_free);
@@ -77,7 +94,7 @@ struct View {
  State state;
  double rate=48000;
  // Reuse the former automatic trim field. Older engines send zero or less.
- double fixedPreampVersion=5;
+ double protocolVersion=7;
  int bits=0,midi=0,clip=0,saved=0;
  // The name and effective buffer size occupy the unused success payload.
  char status[64]="Waiting for audio";
@@ -132,16 +149,22 @@ struct MasterWindow {
 struct Analysis {
  MasterWindow windowStats;
  bool wasMaster=false;
- void detach(){wasMaster=false;hadFFT=false;}
+ void detach(){wasMaster=false;hadFFT=false;lastStyle=-1;}
+ int lastStyle=-1;
+ double previousRate=0;
  static constexpr int N=8192;
  FFTSetup fft=vDSP_create_fftsetup(13,kFFTRadix2);
  float window[N],samples[2][N]{},temp[N],re[N/2],im[N/2],mag[N/2];
  unsigned pos=0;bool hadFFT=false;
  Analysis(){vDSP_hann_window(window,N,vDSP_HANN_DENORM);}
- ~Analysis(){vDSP_destroy_fftsetup(fft);}
+ ~Analysis(){if(fft)vDSP_destroy_fftsetup(fft);}
  void frame(DSP&d,View&v){
   const int style=v.state.style;
   const bool spectral=spectrumNeeded(style),rms=style==Analog||style==Master;
+  if(previousRate!=v.rate){detach();previousRate=v.rate;}
+  if(lastStyle<0||lastStyle==Analog||lastStyle==Master)
+   fill_n(v.levels,2,-100);
+  lastStyle=style;
   if(spectral&&!hadFFT){
    memset(samples,0,sizeof samples);pos=0;fill_n(v.spectrum,bins,-100);
   }
@@ -172,6 +195,12 @@ struct Analysis {
    else if(style!=Minimal)v.levels[j]=max(v.levels[j]-2.5f,20*log10f(max(1e-5f,peak)));
   }
   if(!spectral)return;
+  if(!count){
+   // No callbacks means there is no new spectrum to transform.
+   hadFFT=false;
+   fill_n(v.spectrum,bins,-100);
+   return;
+  }
   float power[bins]{};
   for(int j=0;j<2;j++){
    if(!fft)continue;

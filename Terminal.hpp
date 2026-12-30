@@ -105,7 +105,8 @@ struct Screen {
   }
   size_t graphStart=a.size();
   if((rails||studio)&&(rate!=v.rate||width!=w||memcmp(&last,&s,sizeof s))){
-   rate=v.rate;width=w;last=s;curve=Plan(s,rate);peakGain=curve.maxBoost()+p.manual;response.resize(n);
+   rate=v.rate;width=w;last=s;curve=Plan(s,rate);if(!master)peakGain=curve.maxBoost()+p.manual;
+   response.resize(n);
    if(studio||master)for(int i=0;i<n;i++)response[i]=curve.db(20*pow(1000.,double(i)/(n-1)));
   }
   if(spectrumNeeded(style)){
@@ -202,7 +203,7 @@ struct Screen {
   string preamp=green+fmt("Fixed preamp %+.1f dB",p.manual);
   if(s.bypass)preamp+=yellow+"   BYPASSED";
   else if((style==Classic||studio)&&s.solo<0)preamp+=(peakGain>.05?yellow:green)+fmt("   Max EQ + preamp %+.1f dB",peakGain);
-  if(v.fixedPreampVersion<3)preamp=yellow+"Old engine: press Ctrl+C and run eq again";
+  if(v.protocolVersion<3)preamp=yellow+"Old engine: press Ctrl+C and run eq again";
   a.push_back(preamp);
   }
   if(studio){

@@ -58,13 +58,19 @@ int engine(){
   for(int i=0;i<n;i++){
    int k=data[i];
    if(k=='x'){suppress();ending=SIGTERM;break;}
-   if(k=='v'){want=true;visible=now+250;}
+   if(k=='v'){
+    if(!visible){
+     for(auto&meter:audio.dsp.peak)meter.exchange(0);
+     fill_n(v.levels,2,-100);
+    }
+    want=true;visible=now+250;
+   }
    if(k=='+'||k=='-'){
     v.state.p.manual=clamp(v.state.p.manual+(k=='+'?.5:-.5),-18.,0.);
     action|=1;
    }
   }
-  if(action&3){
+  if(action&1){
    update();
    static int mask=-1,solo=-2;
    if(mask!=v.state.p.mask||solo!=v.state.solo){
@@ -76,7 +82,7 @@ int engine(){
    failed=!save(v.state);dirty=failed;store=now+1000;
    if(!failed&&(action&2))saved=now+1500;
   }
-  if(power.woke){power.woke=false;check=now+750;scan=0;midi.ctl=Control();}
+  if(power.woke){power.woke=false;check=now+750;scan=0;midi.resetInput();midi.leds(v.state);}
   if(now>=check&&!ending&&!power.sleeping){
    audio.check(v);
    check=millis()+(audio.agg?500:2000);
@@ -84,7 +90,7 @@ int engine(){
   if(audio.dsp.clips.exchange(0))clip=now+2000;
   audio.dsp.visible=now<visible&&samplesNeeded(v.state.style);
   if(now>=visible){
-   analysis.detach();
+   if(visible){analysis.detach();visible=0;}
    audio.dsp.tail=audio.dsp.head.load();want=false;
   }
   if(want&&now>=frame){
@@ -107,6 +113,7 @@ int engine(){
 int guard(){
  Lock guardLock("guard.lock");if(!guardLock||running())return 0;
  for(int attempt=0;attempt<3&&!ending;attempt++){
+  if(stopped())return 0;
   pid_t pid=spawn("--engine");if(pid<=0)return 1;
   int status=0;
   while(true){
@@ -124,6 +131,11 @@ int guard(){
 }
 bool start(){
  if(!running()){
+  State stored;
+  if(!loadState(stored)){
+   fprintf(stderr,"Cannot read settings in ~/Library/Application Support/macOS EQ/state. Back up the file before resetting.\n");
+   return false;
+  }
   for(int i=0;i<50&&!Lock("guard.lock")&&!running();i++)usleep(20000);
   if(!running()&&spawn("--guard")<0)return false;
  }
@@ -150,11 +162,13 @@ int watch(){
 }
 int stopEngine(){
  suppress();
- for(int i=0;i<160&&running();i++){
-  if(i%10==0)message('x');
+ for(int i=0;i<160;i++){
+  bool active=running();
+  if(!active&&Lock("guard.lock"))break;
+  if(active&&i%10==0)message('x');
   usleep(50000);
  }
- if(running()){fprintf(stderr,"Engine did not stop.\n");return 1;}
+ if(running()||!Lock("guard.lock")){fprintf(stderr,"Engine did not stop.\n");return 1;}
  return restore()?0:1;
 }
 int tui(){
@@ -186,7 +200,7 @@ int tui(){
      // Upgrade once, only when attaching to a known earlier version.
      if(!checked&&view.state.valid()){
       checked=true;
-      if(view.fixedPreampVersion>=1&&view.fixedPreampVersion<View{}.fixedPreampVersion){
+      if(view.protocolVersion>=1&&view.protocolVersion<View{}.protocolVersion){
        close(fd);
        if(stopEngine())return 1;
        unlink("stopped");
@@ -214,10 +228,14 @@ int main(int argc,char**argv){@autoreleasepool{
  string cmd=argc>1?argv[1]:"";
  if(cmd=="--probe"){
   Devices d(true);Midi m;m.scan(true);
-  if(auto reason=d.unavailable())puts(reason);
+  if(!d.enumerated)puts("No Core Audio device list available to this process.");
+  else if(auto reason=d.unavailable())puts(reason);
   if(d.enumerated&&!d.bh&&!access("/Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver",F_OK))
-   puts("After installing BlackHole, restart Core Audio or reboot once. If already done, check Audio MIDI Setup.");
-  printf("BlackHole %s | Output %s | Korg %s\n",d.bh?"yes":"no",d.target?"yes":"no",m.src?"yes":"no");
+   puts("BlackHole is installed but not enumerated. Reload Core Audio or restart the Mac.");
+  printf("BlackHole %s | Output %s | Korg %s\n",
+   !d.enumerated?"unknown":d.bh?"yes":"no",
+   !d.enumerated?"unknown":d.target?"yes":"no",
+   m.src?"yes":m.client?"no":"unknown");
   return 0;
  }
  if(cmd=="--watch")return watch();
@@ -227,7 +245,9 @@ int main(int argc,char**argv){@autoreleasepool{
  if(cmd=="--buffer"&&argc==3){
   Lock lock("engine.lock");if(!lock){fprintf(stderr,"Stop the engine first.\n");return 1;}
   State s;if(!loadState(s))return 1;
-  s.frames=atoi(argv[2]);if(s.valid()&&to_string(s.frames)==argv[2])return !save(s);
+  for(int frames:{64,128,256,512,1024})if(to_string(frames)==argv[2]){
+   s.frames=frames;return !save(s);
+  }
  }
  if(!cmd.empty()){fprintf(stderr,"eq [--stop | --probe | --buffer 64/128/256/512/1024]\n");return 2;}
  return tui();

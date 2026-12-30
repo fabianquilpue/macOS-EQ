@@ -22,6 +22,12 @@ void controls(){
   assert(m.drain(st,display)==4&&st.style==Vintage);
   for(int x:{176,58,127,58,0,42,127,42,0})m.receive(x);
   assert(m.drain(st,display)==5&&st.style==Classic&&st.bypass);
+  for(int x:{176,42,127})m.receive(x);
+  for(unsigned j=1;j<size(m.events);j++){m.receive(0);m.receive(42);}
+  m.receive(42);m.receive(0);m.drain(st,display);
+  assert(!m.ctl.down[42]);
+  for(int x:{176,42,127,42,0})m.receive(x);
+  assert(m.drain(st,display)==1&&st.bypass);
  }
  for(int p=0;p<128;p++)for(int n=0;n<128;n++){
   double v=relative(p,n,.33);
@@ -42,12 +48,12 @@ void controls(){
   press(48+i);assert(!(s.p.mask>>i&1));press(48+i);
  }
  press(32);press(33);assert(s.solo==1);
- press(43);assert(s.index==11&&s.solo==-1);
- for(int i=0;i<12;i++){press(44);assert(s.index==i&&!s.modified());}
+ press(43);assert(s.index==factoryCount-1&&s.solo==-1);
+ for(int i=0;i<factoryCount;i++){press(44);assert(s.index==i&&!s.modified());}
  press(44);c.cc(s,0,0);assert(!s.p.g[0]);c.cc(s,0,1);assert(s.modified());
  c=Control();double old=s.p.g[0];c.cc(s,0,88);assert(old==s.p.g[0]);
  for(int k:{46,60,61,62})assert(!c.cc(s,k,127));
- s.p.manual=-3;press(42);press(32);press(45);assert(s.index==12&&s.bypass);
+ s.p.manual=-3;press(42);press(32);press(45);assert(s.index==customIndex&&s.bypass);
  press(44);press(41);press(43);assert(s.p.manual==-3&&!s.bypass&&s.solo==-1);
  press(45);assert(s.has==1);
  press(32);press(42);
@@ -59,12 +65,12 @@ void controls(){
   assert(!memcmp(&check,&before,sizeof before));
  }
  press(58);assert(s.style==Master);
- press(44);press(43);assert(s.style==Master&&s.index==12);
+ press(44);press(43);assert(s.style==Master&&s.index==customIndex);
  Parser parser;int count=0;
  for(int x:{144,41,127,176,0,248,3,0,5,240,41,127,247})parser.byte(x,[&](int k,int n){assert(k==0&&n==3+2*count++);});
  assert(count==2);
  char path[]="/tmp/eq-test.XXXXXX";assert(mkdtemp(path)&&!chdir(path));
- assert(save(s));State read;assert(loadState(read)&&read.index==12&&read.style==Master&&!read.modified());
+ assert(save(s));State read;assert(loadState(read)&&read.index==customIndex&&read.style==Master&&!read.modified());
  Record legacy{};legacy.version=1;legacy.state.p.manual=0;
  legacy.state.has=1;legacy.state.custom.manual=-4;legacy.checksum=legacy.sum();
  assert(([[NSData dataWithBytes:&legacy length:sizeof legacy] writeToFile:@"state" atomically:YES]));
@@ -72,6 +78,11 @@ void controls(){
  legacy.version=2;legacy.state.style=999;legacy.checksum=legacy.sum();
  assert(([[NSData dataWithBytes:&legacy length:sizeof legacy] writeToFile:@"state" atomically:YES]));
  assert(loadState(read)&&read.style==Classic);
+ legacy.version=3;legacy.state=s;legacy.state.index=12;legacy.checksum=legacy.sum();
+ assert(([[NSData dataWithBytes:&legacy length:sizeof legacy] writeToFile:@"state" atomically:YES]));
+ assert(loadState(read)&&read.index==customIndex&&read.custom.manual==-3&&!read.modified());
+ read.index=12;read.p=read.original();
+ assert(save(read)&&loadState(read)&&string(names[read.index])=="Cinema"&&!read.modified());
  read.p.manual=0;assert(save(read)&&loadState(read)&&read.p.manual==0);
  assert([@"bad" writeToFile:@"state" atomically:YES encoding:NSUTF8StringEncoding error:nil]);
  assert(!loadState(read));unlink("state");chdir("/");rmdir(path);
@@ -108,6 +119,18 @@ void routingTests(){
  };
  assert(a.route.map({1,1},1,2));render();
  assert(left[0]==tone[0]&&right[0]==tone[1]&&left[1]==tone[2]&&right[1]==tone[3]);
+ AudioStreamBasicDescription planar{};
+ planar.mFormatID=kAudioFormatLinearPCM;
+ planar.mFormatFlags=kAudioFormatFlagIsFloat|kAudioFormatFlagIsNonInterleaved;
+ planar.mChannelsPerFrame=2;planar.mBytesPerFrame=4;planar.mBitsPerChannel=32;
+ assert(a.route.configure({planar},2,1));
+ assert(a.route.enabled(output,1)&&!a.route.enabled(output,2));
+ render();
+ assert(left[0]==tone[1]&&right[0]==tone[0]&&left[1]==tone[3]&&right[1]==tone[2]);
+ planar.mBitsPerChannel=24;assert(!a.route.configure({planar},1,2));
+ planar.mBitsPerChannel=32;planar.mFormatFlags=kAudioFormatFlagIsFloat;
+ assert(!a.route.configure({planar},1,2));
+ planar.mBytesPerFrame=8;assert(a.route.configure({planar},1,2));
  dst.n=2;dst.b[1]={6,sizeof multi,multi};
  assert(a.route.map({6},5,3));render();
  for(int i=0;i<12;i++)assert(multi[i]==(i%6==4?tone[i/6*2]:i%6==2?tone[i/6*2+1]:0));
@@ -115,6 +138,21 @@ void routingTests(){
  Audio::render(0,nullptr,(AudioBufferList*)&src,nullptr,(AudioBufferList*)&dst,nullptr,&a);
  assert(a.bad);
  puts("Output selection, recovery, isolation and channel mapping PASS");
+}
+void continuity(){
+ DSP a,b;State s;s.p.g[0]=12;s.p.q[0]=4;
+ Plan p(s);a.prepare(p);b.prepare(p);
+ float x[512],y[512],z[512];
+ for(int j=0;j<100;j++){
+  for(int k=0;k<512;k++)x[k]=.25*sin(2*M_PI*63*(j*256+k/2)/48000.);
+  if(j==80)a.publish(p);
+  auto control=_mm_getcsr();
+  a.process(x,y,256);b.process(x,z,256);
+  assert(!memcmp(y,z,sizeof y)&&control==_mm_getcsr());
+ }
+ s.bypass=1;a.publish(p);a.prepare(Plan(s,96000));a.process(x,y,256);
+ assert(!memcmp(x,y,sizeof y));
+ puts("Filter continuity, routing reset and floating point control PASS");
 }
 void signalTests(){
  NSDictionary* composition=@{@"subdevices":@[
@@ -155,8 +193,13 @@ void signalTests(){
   s.solo=i;Plan band(s);assert(band.db(hz[i])>band.db(hz[i]*2)+6);
  }
  printf("Impulse max error %.4f dB\n",maxErr);assert(maxErr<.08);
- for(double rate:{44100,48000,96000})for(int i=0;i<12;i++){
+ for(double rate:{44100,48000,88200,96000})for(int i=0;i<factoryCount;i++){
   s={};s.index=i;s.p=s.original();Plan p(s,rate);
+  if(string(names[i])=="Cinema"){
+   assert(p.db(2000)>2.5&&p.db(250)<-1&&p.maxBoost()<4);
+   assert(abs(p.db(63))<.25&&abs(p.db(8000))<.5&&abs(p.db(16000))<.15);
+   if(rate==48000)printf("Cinema 63/250/2000/8000/16000 Hz: %.2f %.2f %.2f %.2f %.2f dB\n",p.db(63),p.db(250),p.db(2000),p.db(8000),p.db(16000));
+  }
   double peak=0;
   for(double f=1;f<rate/2;f*=1.0005)peak=max(peak,p.db(f));
   assert(abs(peak-p.maxBoost())<.002);
@@ -164,7 +207,7 @@ void signalTests(){
  s={};fill_n(s.p.g,8,12);fill_n(s.p.q,8,.3);assert(Plan(s).maxBoost()>30&&abs(20*log10(Plan(s).scale)+6)<.001);
  double phase=0,jump=0,prev=0;
  for(int j=0;j<1500;j++){
-  if(j%7==0){s.index=(j/7)%12;s.p=s.original();d.publish(Plan(s));}
+  if(j%7==0){s.index=(j/7)%factoryCount;s.p=s.original();d.publish(Plan(s));}
   for(int i=0;i<256;i++){
    phase+=2*M_PI*20*pow(1000.,(j+i/256.)/1500)/48000;
    x[2*i]=x[2*i+1]=.4*sin(phase);
@@ -184,6 +227,7 @@ void signalTests(){
  fft.frame(clean,v);
  int peak=max_element(v.spectrum,v.spectrum+bins)-v.spectrum;
  assert(abs(v.spectrum[peak]+6.02)<.1&&abs(peak-bins*log(750./20)/log(1000))<2);
+ fft.frame(clean,v);assert(*max_element(v.spectrum,v.spectrum+bins)==-100);
  Audio a;struct Buffers{UInt32 n;AudioBuffer b[2];};
  float loop[2048];fill_n(loop,2048,1);
  Buffers in{2,{{2,sizeof x,x},{2,0,nullptr}}},out{2,{{2,sizeof loop,loop},{2,sizeof y,y}}};
@@ -222,10 +266,10 @@ void layout(){
  setlocale(LC_ALL,"en_US.UTF-8");
  View v;v.midi=1;v.state.index=7;v.saved=v.clip=1;v.state.solo=1;
  Screen ui;
- v.fixedPreampVersion=0;
+ v.protocolVersion=0;
  auto old=ui.draw(v,80,24,false);
  assert(any_of(old.begin(),old.end(),[](auto&line){return line.find("Old engine")!=string::npos;}));
- v.fixedPreampVersion=4;
+ v.protocolVersion=4;
  v.status[0]=0;v.midi=4|(24<<8)|(127<<16);v.unverifiedClock=true;
  for(int style=0;style<StyleCount;style++){
   v.state.style=style;
@@ -342,5 +386,5 @@ int main(int argc,char**argv){@autoreleasepool{
    puts("\f");
   }
  }else if(argc>1)bench(atoi(argv[1]));
- else{controls();routingTests();signalTests();stress();layout();puts("PASS");}
+ else{controls();routingTests();continuity();signalTests();stress();layout();puts("PASS");}
 }}

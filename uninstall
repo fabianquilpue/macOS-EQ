@@ -1,12 +1,20 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h}"
-./eq --stop
 label=local.macos-eq.watch
+plist="$HOME/Library/LaunchAgents/$label.plist"
+bin="$HOME/.local/bin/eq"
+if [[ -f "$plist" ]]; then
+ target=$(plutil -extract ProgramArguments.0 raw "$plist")
+ [[ "$target" == "$PWD/eq" ]] || { echo "Use the uninstaller in the installed copy."; exit 1; }
+elif [[ ! -L "$bin" || "$(readlink "$bin")" != "$PWD/eq" ]]; then
+ echo "This copy is not installed."
+ exit 0
+fi
+./eq --stop
 if launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
  launchctl bootout "gui/$UID/$label"
 fi
-rm -f "$HOME/Library/LaunchAgents/$label.plist"
-bin="$HOME/.local/bin/eq"
+rm -f "$plist"
 if [[ -L "$bin" && "$(readlink "$bin")" == "$PWD/eq" ]]; then unlink "$bin"; fi
 echo "Removed startup and command. Settings and BlackHole preserved."

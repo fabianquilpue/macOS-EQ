@@ -40,11 +40,18 @@ if [[ -e "$commandFile" || -L "$commandFile" ]]; then
   echo "Existing eq command left unchanged: $commandFile"; exit 1
  }
 fi
+if [[ ! -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver && ! -x /usr/local/bin/brew ]]; then
+ echo "Install BlackHole 2ch from https://existential.audio/blackhole/ before running this installer."
+ exit 1
+fi
 if [[ -e "$destination" || -L "$destination" ]]; then
  [[ ! -L "$destination" && -f "$destination/.eq-installer" ]] || {
   echo "Existing folder left unchanged: $destination"; exit 1
  }
- for file in eq install uninstall 'macOS EQ.command' LICENSE README.md; do
+ for file in install uninstall 'macOS EQ.command' LICENSE README.md eq; do
+  [[ ! -d "$destination/$file" && ! -L "$destination/$file" ]] || { echo "Unexpected destination: $file"; exit 1; }
+ done
+ for file in install uninstall 'macOS EQ.command' LICENSE README.md eq; do
   mv -f "$work/app/$file" "$destination/$file"
  done
 else
