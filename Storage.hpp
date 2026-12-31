@@ -5,7 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 struct Record {
- uint32_t version=5;
+ uint32_t version=6;
  State state;
  uint32_t checksum=0;
  uint32_t sum()const{
@@ -33,9 +33,10 @@ bool loadState(State&s){
  Record r{};
  if(d.length!=sizeof r)return false;
  [d getBytes:&r length:sizeof r];
- if(r.version<1||r.version>5||r.checksum!=r.sum())return false;
+ if(r.version<1||r.version>6||r.checksum!=r.sum())return false;
  // The style occupies the last four bytes of the old State alignment padding.
- static_assert(sizeof(Record)==328 && offsetof(State,style)==308);
+ static_assert(sizeof(Record)==328 && offsetof(State,style)==308 && offsetof(State,frames)==304);
+ if(r.version<6)r.state.pan=0;
  if(r.version<3)r.state.style=Classic;
  // Before Cinema, the optional Custom preset occupied slot 12.
  if(r.version<=3&&r.state.index>=12){

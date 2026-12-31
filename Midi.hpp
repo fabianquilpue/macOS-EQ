@@ -30,7 +30,7 @@ struct Midi {
   parser.byte(x,[&](int c,int n){
    if(mode==Other)return;
    bool knob=c>=16&&c<=23;
-   if(!(c<8||knob||c==58||c==59||(c>=32&&c<=39)||(c>=41&&c<=45)||
+   if(!(c<8||knob||(c>=58&&c<=62)||(c>=32&&c<=39)||(c>=41&&c<=45)||
         (c>=48&&c<=55)||(c>=64&&c<=71)))return;
    if(!knob)mode=Mapped;
    else if(mode==Waiting)mode=Knob;

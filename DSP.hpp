@@ -5,6 +5,11 @@
 struct Pair{float l,r;};
 struct Bank {
  Plan plan{};
+ Pair gain{1,1};
+ void setPlan(const Plan&p){
+  plan=p;
+  gain={p.scale*p.balanceL,p.scale*p.balanceR};
+ }
  Pair z[9][2]{};
  Pair run(Pair x){
   for(int i=0;i<plan.count;i++){
@@ -14,7 +19,7 @@ struct Bank {
    v={a.b2*x.l-a.a2*y.l,a.b2*x.r-a.a2*y.r};
    x=y;
   }
-  return {x.l*plan.scale,x.r*plan.scale};
+  return {x.l*gain.l,x.r*gain.r};
  }
 };
 // Single producer and single consumer exchange ownership of a spare slot.
@@ -35,18 +40,18 @@ struct DSP {
  // filter history at the new rate, including any pending parameter change.
  void prepare(const Plan&p){
   active=fade=0;reader=0;writer=2;spare=1;
-  banks[0].plan=p;memset(banks[0].z,0,sizeof banks[0].z);
+  banks[0].setPlan(p);memset(banks[0].z,0,sizeof banks[0].z);
   tail=head.load();peak[0]=peak[1]=0;clips=0;
  }
  void begin(){
   if(!fade&&(spare.load()&4)){
    reader=spare.exchange(reader)&3;
    auto&old=banks[active];auto&b=banks[!active];
-   b.plan=plans[reader];
+   b.setPlan(plans[reader]);
    int same=0;
    while(same<min(old.plan.count,b.plan.count)&&
          !memcmp(&old.plan.f[same],&b.plan.f[same],sizeof(Coef)))same++;
-   if(same==old.plan.count&&same==b.plan.count&&old.plan.scale==b.plan.scale)return;
+   if(same==old.plan.count&&same==b.plan.count&&old.gain.l==b.gain.l&&old.gain.r==b.gain.r)return;
    // Unchanged upstream sections see exactly the same input in both banks.
    memcpy(b.z,old.z,same*sizeof b.z[0]);
    memset(b.z+same,0,sizeof b.z-same*sizeof b.z[0]);
@@ -86,6 +91,7 @@ static_assert(atomic<float>::is_always_lock_free&&atomic<unsigned>::is_always_lo
 // Four former spectrum slots carry Master readings. The largest graph
 // uses 187 columns. Keep the previous IPC packet size during upgrades.
 constexpr int bins=188;
+constexpr int spectrumClipProtocol=9;
 struct MasterReadings {
  float peak[2]{-100,-100},correlation=2,balance=0;
  float headroom()const{return -max(peak[0],peak[1]);}
@@ -94,7 +100,7 @@ struct View {
  State state;
  double rate=48000;
  // Reuse the former automatic trim field. Older engines send zero or less.
- double protocolVersion=8;
+ double protocolVersion=10;
  int bits=0,midi=0,clip=0,saved=0;
  // The name and effective buffer size occupy the unused success payload.
  char status[64]="Waiting for audio";
@@ -109,6 +115,18 @@ struct View {
   return !status[0]&&frames?frames:state.frames;
  }
  float spectrum[bins]{};MasterReadings readings;float levels[2]{-90,-90};
+ // Reserve the low mantissa bit for the warning, retaining the FIFO layout.
+ void setSpectrum(int bin,float db,bool over){
+  uint32_t bits;
+  memcpy(&bits,&db,sizeof bits);
+  bits=(bits&~1u)|unsigned(over);
+  memcpy(&spectrum[bin],&bits,sizeof bits);
+ }
+ bool spectrumOver(int bin)const{
+  uint32_t bits;
+  memcpy(&bits,&spectrum[bin],sizeof bits);
+  return protocolVersion>=spectrumClipProtocol&&(bits&1u);
+ }
  bool unverifiedClock=false;
 };
 static_assert(sizeof(View)==1192);
@@ -155,6 +173,7 @@ struct Analysis {
  static constexpr int N=8192;
  FFTSetup fft=vDSP_create_fftsetup(13,kFFTRadix2);
  float window[N],samples[2][N]{},temp[N],re[N/2],im[N/2],mag[N/2];
+ int overHold[bins]{};
  unsigned pos=0;bool hadFFT=false;
  Analysis(){vDSP_hann_window(window,N,vDSP_HANN_DENORM);}
  ~Analysis(){if(fft)vDSP_destroy_fftsetup(fft);}
@@ -167,6 +186,7 @@ struct Analysis {
   lastStyle=style;
   if(spectral&&!hadFFT){
    memset(samples,0,sizeof samples);pos=0;fill_n(v.spectrum,bins,-100);
+   fill_n(overHold,bins,0);
   }
   hadFFT=spectral;
   unsigned t=d.tail.load(),h=d.head.load(),count=h-t;
@@ -202,21 +222,34 @@ struct Analysis {
    return;
   }
   float power[bins]{};
+  for(int& hold:overHold)if(hold>0)--hold;
   for(int j=0;j<2;j++){
    if(!fft)continue;
    for(int i=0;i<N;i++)temp[i]=samples[j][(pos+i)%N]*window[i];
+   // Use the central half of the Hann window so the spectrum represents
+   // the samples around an overload without analyzing a clipped waveform.
+   bool over=false;
+   for(int i=N/4;i<3*N/4&&!over;i++)over=abs(samples[j][(pos+i)%N])>=1;
    DSPSplitComplex z{re,im};
    vDSP_ctoz((DSPComplex*)temp,2,&z,1,N/2);
    vDSP_fft_zrip(fft,&z,1,13,FFT_FORWARD);
    vDSP_zvmags(&z,1,mag,1,N/2);
+   mag[0]=0; // DC and Nyquist share the first slot of the real FFT.
+   const float threshold=over?*max_element(mag+1,mag+N/2)*.06309573f:0;
    double f=20*N/v.rate;
+   const double ratio=pow(1000.,1./bins);
    for(int i=0;i<bins;i++){
-    double next=f*pow(1000.,1./bins);
+    double next=f*ratio;
     for(int k=max(1,int(round(f)));k<min(N/2,max(int(round(f))+1,int(round(next))));k++)
+    {
      power[i]=max(power[i],mag[k]);
+     // Mark bands within 12 dB of this channel's strongest FFT bin.
+     if(threshold>0&&mag[k]>=threshold)overHold[i]=8;
+    }
     f=next;
    }
   }
-  for(int i=0;i<bins;i++)v.spectrum[i]=max(v.spectrum[i]-2.f,10*log10f(1e-12f+power[i]*4/(N*N)));
+  for(int i=0;i<bins;i++)
+   v.setSpectrum(i,max(v.spectrum[i]-2.f,10*log10f(1e-12f+power[i]*4/(N*N))),overHold[i]>0);
  }
 };

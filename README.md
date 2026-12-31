@@ -29,6 +29,7 @@ Run `eq` or `~/.local/bin/eq`.
 - Faders adjust gain. Knobs adjust Q. S solos a band, M toggles it and R resets its gain.
 - REW / FF cycle presets, including **Cinema** for clearer dialogue and fuller bass. REC overwrites Custom.
 - TRACK changes views. STOP bypasses the EQ. PLAY restores it.
+- MARKER < / > adjusts stereo balance by 10% per press. SET centers it. Balance is independent of presets.
 - Use `+` / `-` for preamp and `H` for help.
 
 Press `Q` to leave audio running. Run `eq` to reconnect. Press Ctrl+C or run `eq --stop` to restore the output.

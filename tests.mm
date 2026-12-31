@@ -28,6 +28,10 @@ void controls(){
   assert(!m.ctl.down[42]);
   for(int x:{176,42,127,42,0})m.receive(x);
   assert(m.drain(st,display)==1&&st.bypass);
+  for(int x:{176,61,127,61,127,61,0,62,127,62,0,62,127,62,0})m.receive(x);
+  assert(m.drain(st,display)==1&&st.pan==10);
+  for(int x:{176,60,127,60,0})m.receive(x);
+  assert(m.drain(st,display)==1&&st.pan==0);
  }
  for(int p=0;p<128;p++)for(int n=0;n<128;n++){
   double v=relative(p,n,.33);
@@ -52,9 +56,15 @@ void controls(){
  for(int i=0;i<factoryCount;i++){press(44);assert(s.index==i&&!s.modified());}
  press(44);c.cc(s,0,0);assert(!s.p.g[0]);c.cc(s,0,1);assert(s.modified());
  c=Control();double old=s.p.g[0];c.cc(s,0,88);assert(old==s.p.g[0]);
- for(int k:{46,60,61,62})assert(!c.cc(s,k,127));
+ assert(!c.cc(s,46,127));
+ for(int j=0;j<20;j++)press(61);
+ assert(s.pan==-100);
+ for(int j=0;j<30;j++)press(62);
+ assert(s.pan==100);
+ press(60);assert(s.pan==0);
+ press(61);
  s.p.manual=-3;press(42);press(32);press(45);assert(s.index==customIndex&&s.bypass);
- press(44);press(41);press(43);assert(s.p.manual==-3&&!s.bypass&&s.solo==-1);
+ press(44);press(41);press(43);assert(s.p.manual==-3&&!s.bypass&&s.solo==-1&&s.pan==-10);
  press(45);assert(s.has==1);
  press(32);press(42);
  State before=s;
@@ -70,7 +80,7 @@ void controls(){
  for(int x:{144,41,127,176,0,248,3,0,5,240,41,127,247})parser.byte(x,[&](int k,int n){assert(k==0&&n==3+2*count++);});
  assert(count==2);
  char path[]="/tmp/eq-test.XXXXXX";assert(mkdtemp(path)&&!chdir(path));
- assert(save(s));State read;assert(loadState(read)&&read.index==customIndex&&read.style==Master&&!read.modified());
+ assert(save(s));State read;assert(loadState(read)&&read.index==customIndex&&read.style==Master&&read.pan==-10&&!read.modified());
  Record legacy{};legacy.version=1;legacy.state.p.manual=0;
  legacy.state.has=1;legacy.state.custom.manual=-4;legacy.checksum=legacy.sum();
  assert(([[NSData dataWithBytes:&legacy length:sizeof legacy] writeToFile:@"state" atomically:YES]));
@@ -80,7 +90,7 @@ void controls(){
  assert(loadState(read)&&read.style==Classic);
  legacy.version=3;legacy.state=s;legacy.state.index=12;legacy.checksum=legacy.sum();
  assert(([[NSData dataWithBytes:&legacy length:sizeof legacy] writeToFile:@"state" atomically:YES]));
- assert(loadState(read)&&read.index==customIndex&&read.custom.manual==-3&&!read.modified());
+ assert(loadState(read)&&read.index==customIndex&&read.custom.manual==-3&&read.pan==0&&!read.modified());
  read.index=12;read.p=read.original();
  assert(save(read)&&loadState(read)&&string(names[read.index])=="Cinema"&&!read.modified());
  Record prior{};prior.version=4;prior.state.index=12;prior.state.p.manual=-4;
@@ -177,6 +187,20 @@ void signalTests(){
  s.index=4;s.p=s.original();s.bypass=1;s.p.manual=-6;
  d.publish(Plan(s));d.process(x,y,1024);d.process(x,y,1024);assert(!memcmp(x,y,sizeof x));
  x[33]=1.01;d.process(x,y,1024);assert(d.clips>0&&d.peak[1]>1);
+ {
+  DSP balance;State centered;centered.p.manual=0;
+  fill_n(x,2048,.5f);
+  balance.prepare(Plan(centered));
+  centered.pan=-100;balance.publish(Plan(centered));
+  balance.process(x,y,1024);
+  assert(y[0]==.5f&&y[1]>.49f&&y[2047]>0);
+  balance.process(x,y,1024);
+  assert(y[2046]==.5f&&y[2047]==0);
+  centered.pan=40;balance.prepare(Plan(centered));balance.process(x,y,1024);
+  assert(y[0]==.3f&&y[1]==.5f);
+  centered.bypass=1;balance.prepare(Plan(centered));balance.process(x,y,1024);
+  assert(!memcmp(x,y,sizeof x));
+ }
  s={};assert(s.p.manual==-6);
  for(double gain:{-12.,-3.,0.,.01,1.,3.,6.,12.}){
   s.p.g[1]=gain;Plan fixed(s);
@@ -237,6 +261,34 @@ void signalTests(){
  fft.frame(clean,v);
  int peak=max_element(v.spectrum,v.spectrum+bins)-v.spectrum;
  assert(abs(v.spectrum[peak]+6.02)<.1&&abs(peak-bins*log(750./20)/log(1000))<2);
+ for(int k=0;k<bins;k++)assert(!v.spectrumOver(k));
+ auto feedTones=[&](float left,float right){
+  for(int j=0;j<8;j++){
+   for(int i=0;i<1024;i++){
+    x[2*i]=left*sin(2*M_PI*i/64);
+    x[2*i+1]=right*sin(2*M_PI*i/16);
+   }
+   clean.process(x,y,1024);
+  }
+  fft.frame(clean,v);
+ };
+ feedTones(1.25f,.95f);
+ int treble=int(bins*log(3000./20)/log(1000));
+ assert(v.spectrumOver(peak)&&!v.spectrumOver(treble));
+ for(int style:{Classic,Vintage,Spectrum,Master}){
+  v.state.style=style;
+  Screen screen;
+  for(int columns:{73,80,192}){
+   auto lines=screen.draw(v,columns,24,false);
+   assert(any_of(lines.begin(),lines.end(),[](const string&line){
+    return line.find(red+"CLIP ")!=string::npos&&line.find(red+"!")!=string::npos;
+   }));
+  }
+ }
+ feedTones(.5f,1.25f);
+ assert(v.spectrumOver(treble)&&v.spectrumOver(peak)); // Brief display hold.
+ for(int i=0;i<8;i++)feedTones(.5f,.5f);
+ for(int k=0;k<bins;k++)assert(!v.spectrumOver(k));
  fft.frame(clean,v);assert(*max_element(v.spectrum,v.spectrum+bins)==-100);
  Audio a;struct Buffers{UInt32 n;AudioBuffer b[2];};
  float loop[2048];fill_n(loop,2048,1);
@@ -281,11 +333,13 @@ void layout(){
  assert(any_of(old.begin(),old.end(),[](auto&line){return line.find("Old engine")!=string::npos;}));
  v.protocolVersion=4;
  v.status[0]=0;v.midi=4|(24<<8)|(127<<16);v.unverifiedClock=true;
+ v.state.pan=-100;
  for(int style=0;style<StyleCount;style++){
   v.state.style=style;
   auto lines=ui.draw(v,80,24,false);
   assert(lines.front().find(styles[style])!=string::npos);
   assert(any_of(lines.begin(),lines.end(),[](auto&line){return line.find("CLIP")!=string::npos;}));
+  assert(any_of(lines.begin(),lines.end(),[](auto&line){return line.find("Pan L100%")!=string::npos;}));
   if(style==Compact)assert(lines.size()==6);
   if(style==Master){
    assert(lines.size()==24&&lines[2].find("L VU")!=string::npos&&lines[2].find("R VU")!=string::npos);

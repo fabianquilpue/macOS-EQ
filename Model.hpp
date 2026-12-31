@@ -42,7 +42,11 @@ bool spectrumNeeded(int style){return style==Classic||style==Vintage||style==Spe
 bool samplesNeeded(int style){return spectrumNeeded(style)||style==Analog;}
 struct State {
  Patch p,custom;
- int index=0,has=0,bypass=0,solo=-1,frames=256,style=Classic;
+ int index=0,has=0,bypass=0,solo=-1;
+ // Share the old 32-bit buffer-size slot to preserve the disk and FIFO layouts.
+ uint16_t frames=256;
+ int16_t pan=0;
+ int style=Classic;
  Patch original()const{
   if(index==customIndex)return custom;
   Patch a;copy_n(factory[index],8,a.g);return a;
@@ -53,7 +57,8 @@ struct State {
  }
  bool valid()const{
   return style>=0&&style<StyleCount&&p.valid()&&custom.valid()&&(has==0||has==1)&&index>=0&&index<factoryCount+has&&
-    solo>=-1&&solo<8&&frames>=64&&frames<=1024&&!(frames&(frames-1))&&(bypass==0||bypass==1);
+    solo>=-1&&solo<8&&frames>=64&&frames<=1024&&!(frames&(frames-1))&&
+    pan>=-100&&pan<=100&&(bypass==0||bypass==1);
  }
 };
 double relative(int p,int n,double v){
@@ -87,6 +92,9 @@ struct Control {
     return 4;
    case 41:s.bypass=0;break;
    case 42:s.bypass=1;break;
+   case 60:s.pan=0;break;
+   case 61:s.pan=max(-100,s.pan-10);break;
+   case 62:s.pan=min(100,s.pan+10);break;
    case 43:case 44:s.index=(s.index+factoryCount+s.has+(c==43?-1:1))%(factoryCount+s.has);
     s.p=s.original();s.solo=-1;break;
    case 45:s.custom=a;s.has=1;s.index=customIndex;return 2;
@@ -113,6 +121,7 @@ struct Coef {
 struct Plan {
  Coef f[9];int count=0;double rate=48000;
  float scale=1;
+ float balanceL=1,balanceR=1;
  double db(double freq)const{
   double c=cos(2*M_PI*freq/rate),p=1;
   for(int i=0;i<count;i++)p*=f[i].power(c);
@@ -142,5 +151,9 @@ struct Plan {
   if(s.solo>=0)f[count++]=Coef::make(hz[s.solo],0,s.p.q[s.solo],r,true);
   scale=pow(10.,s.p.manual/20);
   if(s.bypass){count=0;scale=1;}
+  else{
+   balanceL=(100-max(0,int(s.pan)))/100.f;
+   balanceR=(100+min(0,int(s.pan)))/100.f;
+  }
  }
 };

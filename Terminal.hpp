@@ -63,6 +63,7 @@ struct Screen {
   string accent=style==Analog?amber:studio?cyan:vintage?cyan:bright;
   string state=v.status[0]?red+"NO AUDIO":s.bypass?yellow+"BYPASS":bright+"EQ ACTIVE";
   string preset=accent+names[s.index]+(s.modified()?"*":"")+(v.saved?"   Custom saved":"")+(v.clip?red+"   CLIP":"");
+  string pan=cyan+(s.pan?fmt("Pan %c%d%%",s.pan<0?'L':'R',abs(s.pan)):string("Pan C"));
   int mode=v.midi&255,cc=((v.midi>>8)&255)-1;
   string midi=yellow+"MIDI offline";
   if(mode==1)midi=yellow+"nanoKONTROL2 / move a fader";
@@ -74,7 +75,8 @@ struct Screen {
   }
   if(compact){
    a.push_back(accent+"Compact  "+state+"  "+preset);
-   a.push_back(v.status[0]?red+string(v.status).substr(0,w):green+fmt("Preamp %+.1f dB    %.0f Hz   ",p.manual,v.rate)+(mode?"MIDI":"MIDI offline"));
+   a.push_back(pan+"  "+(v.status[0]?red+string(v.status).substr(0,w-12):
+    green+fmt("Preamp %+.1f dB  %.0f Hz  ",p.manual,v.rate)+(mode?"MIDI":"MIDI offline")));
   }else{
    a.push_back(accent+"macOS EQ  "+styles[style]+"  "+state+"  "+midi);
    if(style!=Spectrum||v.status[0]){
@@ -113,9 +115,14 @@ struct Screen {
    int step=vintage?3:1;
    bool floatPeaks=vintage||style==Spectrum;
    float db[bins];
+   bool over[bins]{},hasOver=false;
    for(int i=0;i<n;i+=step){
     db[i]=-100;
-    for(int k=i*bins/n;k<min(i+step,n)*bins/n;k++)db[i]=max(db[i],v.spectrum[k]);
+    for(int k=i*bins/n;k<min(i+step,n)*bins/n;k++){
+     db[i]=max(db[i],v.spectrum[k]);
+     over[i]|=v.spectrumOver(k);
+    }
+    hasOver|=over[i];
     if(floatPeaks){
      if(db[i]>=peaks[i]){peaks[i]=db[i];life[i]=13;}
      else if(life[i]>0)life[i]--;
@@ -123,12 +130,15 @@ struct Screen {
     }
    }
   for(int j=sh-1;j>=0;j--){
-   string line=grey+(j==sh-1?string(" dB  "):fmt("%3d  ",int(round(-72.*(sh-1-j)/(sh-1)))))+green;
-   if(vintage)line+=j>=sh*.9?red:j>=sh*.68?yellow:bright;
+   const string& ink=vintage?(j>=sh*.9?red:j>=sh*.68?yellow:bright):green;
+   string line=(j==sh-1&&hasOver?red+"CLIP ":grey+
+    (j==sh-1?string(" dB  "):fmt("%3d  ",int(round(-72.*(sh-1-j)/(sh-1))))))+ink;
    for(int i=0;i<n;i+=step){
     int b=clamp(int(round((db[i]+72)*sh/9))-8*j,0,8);
     bool cap=floatPeaks&&peaks[i]>-72&&j==clamp(int((peaks[i]+72)*sh/72),0,sh-1);
-    if(vintage){
+    if(j==sh-1&&over[i]){
+     line+=red+"!"+ink+string(min(step,n-i)-1,' ');
+    }else if(vintage){
      int span=min(3,n-i);
      for(int k=0;k<span;k++)line+=k==2?" ":cap?"▀":b?"▪":" ";
     }else if(cap)line+=bright+"▔"+green;
@@ -197,8 +207,8 @@ struct Screen {
   }
   }
   if(master){
-   a.push_back(preset+green+fmt("   Preamp %+.1f dB",p.manual)+grey+"   0 VU = -18 dBFS");
-  }else if(!compact)a.push_back(preset);
+   a.push_back(preset+"  "+pan+green+fmt("  Preamp %+.1f dB",p.manual)+grey+"  0 VU=-18");
+  }else if(!compact)a.push_back(preset+"   "+pan);
   if(!master&&!compact&&style!=Spectrum){
   string preamp=green+fmt("Fixed preamp %+.1f dB",p.manual);
   if(s.bypass)preamp+=yellow+"   BYPASSED";
@@ -234,9 +244,9 @@ struct Screen {
   }
   if(help){
    const char*h[]={"Keyboard  +/- preamp   H help   Q detach   ^C quit",
-     "TRACK < >  view      REW / FF  preset",
+     "TRACK < >  view    REW / FF  preset    REC save Custom",
      "Fader gain   Knob Q   S solo   M mute   R reset",
-     "PLAY EQ    STOP bypass    REC save Custom"};
+     "MARKER < >  pan    SET center    PLAY EQ    STOP bypass"};
    for(int i=0;i<4;i++)a[2+i]=yellow+h[i];
   }
   return a;
