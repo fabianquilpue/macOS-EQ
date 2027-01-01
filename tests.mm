@@ -7,9 +7,50 @@
 #include <random>
 #include <locale.h>
 #include <thread>
+void focusTests(){
+ TerminalFocus focus;
+ assert(!focus.active&&!focus.event('I'));
+ for(char key:string("\033[A"))assert(!focus.event(key));
+ Midi m;m.src=1;
+ State st;
+ int display=0;
+ auto send=[&](int cc,int value){
+  m.receive(176);m.receive(cc);m.receive(value);
+  return m.drain(st,display);
+ };
+ auto changeFocus=[&](char key){
+  assert(!focus.event(27)&&!focus.event('[')&&focus.event(key));
+  return m.setFocus(focus.current(0,true));
+ };
+ assert(!send(42,127)&&display==Midi::Standby&&!st.bypass);
+ assert(changeFocus('I'));
+ assert(!send(46,127)&&display==Midi::Waiting);
+ assert(!send(0,0)&&!send(0,20)&&(display>>24)==1);
+ assert(!send(0,64)&&!st.modified());
+ assert(send(0,70)&&st.p.g[0]>0);
+ double gain=st.p.g[0];
+ assert(send(32,127)&&st.solo==0);
+ for(int x:{176,42,127,45,127,59,127,0})m.receive(x);
+ assert(!changeFocus('O')&&!m.focused);
+ assert(!m.drain(st,display)&&display==Midi::Standby);
+ assert(!st.bypass&&!st.has&&st.style==Classic);
+ assert(!send(0,127)&&!send(44,127)&&!send(32,0));
+ assert(changeFocus('I')&&!changeFocus('I'));
+ m.receive(127);
+ assert(!m.drain(st,display)&&display==Midi::Mapped&&st.index==0);
+ assert(send(32,127)&&st.solo==-1);
+ assert(!send(0,126)&&!send(0,110)&&(display>>24)==2);
+ assert(!send(0,60)&&st.p.g[0]==gain);
+ assert(send(0,59)&&st.p.g[0]<gain);
+ assert(!send(16,20)&&!send(16,30)&&st.p.q[0]==1.4);
+ assert(!send(16,76)&&send(16,85)&&st.p.q[0]>1.4);
+ assert(!changeFocus('O'));
+ assert(!send(42,127)&&display==Midi::Standby&&!st.bypass);
+ puts("Focus, queued MIDI, CYCLE and pickup PASS");
+}
 void controls(){
  {
-  Midi m;m.src=1;State st;int display=0;
+  Midi m;m.src=1;m.setFocus(true);State st;int display=0;
   for(int x:{176,23,65,23,1,224,0,64})m.receive(x);
   assert(!m.drain(st,display)&&display==Midi::Other&&!st.modified());
   m.mode=Midi::Waiting;
@@ -328,6 +369,11 @@ void layout(){
  setlocale(LC_ALL,"en_US.UTF-8");
  View v;v.midi=1;v.state.index=7;v.saved=v.clip=1;v.state.solo=1;
  Screen ui;
+ v.midi=Midi::Standby;
+ assert(ui.draw(v,80,24,false)[0].find("MIDI standby")!=string::npos);
+ v.midi=Midi::Mapped|(1<<8)|(12<<16)|(1<<24);
+ assert(ui.draw(v,80,24,false)[0].find("CC 0 = 12")!=string::npos);
+ v.midi=1;
  v.protocolVersion=0;
  auto old=ui.draw(v,80,24,false);
  assert(any_of(old.begin(),old.end(),[](auto&line){return line.find("Old engine")!=string::npos;}));
@@ -450,5 +496,5 @@ int main(int argc,char**argv){@autoreleasepool{
    puts("\f");
   }
  }else if(argc>1)bench(atoi(argv[1]));
- else{controls();routingTests();continuity();signalTests();stress();layout();puts("PASS");}
+ else{focusTests();controls();routingTests();continuity();signalTests();stress();layout();puts("PASS");}
 }}

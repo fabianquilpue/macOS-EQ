@@ -66,17 +66,20 @@ struct Screen {
   string pan=cyan+(s.pan?fmt("Pan %c%d%%",s.pan<0?'L':'R',abs(s.pan)):string("Pan C"));
   int mode=v.midi&255,cc=((v.midi>>8)&255)-1;
   string midi=yellow+"MIDI offline";
+  if(mode==5)midi=grey+"MIDI standby";
   if(mode==1)midi=yellow+"nanoKONTROL2 / move a fader";
   if(mode==3)midi=yellow+"Korg: reconnect with SET + CYCLE";
   if(mode==2||mode==4){
    midi=(mode==2?green:yellow)+"nanoKONTROL2";
-   if(cc>=0)midi+=fmt(" CC %d = %d",cc,v.midi>>16);
-   if(mode==4)midi+=" / fader?";
+   if(cc>=0)midi+=fmt(" CC %d = %d",cc,(v.midi>>16)&127);
+   int pickup=v.midi>>24;
+   if(pickup)midi+=yellow+string(pickup==1?" Pick ↑":" Pick ↓");
+   else if(mode==4)midi+=" / fader?";
   }
   if(compact){
    a.push_back(accent+"Compact  "+state+"  "+preset);
    a.push_back(pan+"  "+(v.status[0]?red+string(v.status).substr(0,w-12):
-    green+fmt("Preamp %+.1f dB  %.0f Hz  ",p.manual,v.rate)+(mode?"MIDI":"MIDI offline")));
+    green+fmt("Preamp %+.1f dB  %.0f Hz  ",p.manual,v.rate)+(mode==5?"MIDI standby":mode?"MIDI":"MIDI offline")));
   }else{
    a.push_back(accent+"macOS EQ  "+styles[style]+"  "+state+"  "+midi);
    if(style!=Spectrum||v.status[0]){
@@ -252,6 +255,47 @@ struct Screen {
   return a;
  }
 };
+// CSI I / CSI O may arrive one byte at a time, including between screen frames.
+struct TerminalFocus {
+ int prefix=0;
+ bool active=false,reported=false;
+ NSAppleScript* query=nil;
+ long long nextCheck=0;
+
+ bool event(char key){
+  if(key==27){prefix=1;return false;}
+  if(prefix==1&&key=='['){prefix=2;return false;}
+  bool focus=prefix==2&&(key=='I'||key=='O');
+  prefix=0;
+  if(focus){reported=true;active=key=='I';}
+  return focus;
+ }
+ // Some terminals report only transitions. Until the first event, verify
+ // the exact Apple Terminal tab, including when EQ was launched by --watch.
+ bool current(long long now,bool connected){
+  if(reported)return active;
+  if(!connected){active=false;nextCheck=0;return false;}
+  if(now<nextCheck)return active;
+  nextCheck=now+200;
+  const char* program=getenv("TERM_PROGRAM");
+  const char* device=ttyname(STDIN_FILENO);
+  if(!program||strcmp(program,"Apple_Terminal")||!device)return false;
+  if(!query)query=[[NSAppleScript alloc] initWithSource:
+   @"with timeout of 1 second\n"
+    " tell application \"/System/Applications/Utilities/Terminal.app\"\n"
+    "  if not frontmost then return \"\"\n"
+    "  if (count of windows) is 0 then return \"\"\n"
+    "  if miniaturized of front window then return \"\"\n"
+    "  return tty of selected tab of front window\n"
+    " end tell\n"
+    "end timeout"];
+  NSString* expected=[NSString stringWithUTF8String:device];
+  NSAppleEventDescriptor* tab=[query executeAndReturnError:nil];
+  active=[tab.stringValue isEqualToString:expected];
+  if(!tab)nextCheck=now+5000;
+  return active;
+ }
+};
 struct Terminal {
  termios old{};Lines previous;int x=0,y=0;
  Terminal(){
@@ -262,10 +306,10 @@ struct Terminal {
    printf("\033[8;24;80t");fflush(stdout);
   }
   tcgetattr(0,&old);auto t=old;t.c_lflag&=~(ECHO|ICANON|ISIG);t.c_iflag&=~IXON;t.c_cc[VMIN]=1;t.c_cc[VTIME]=0;
-  tcsetattr(0,TCSANOW,&t);printf("\033[?1049h\033[?25l\033[40m\033[2J");fflush(stdout);
+  tcsetattr(0,TCSANOW,&t);printf("\033[?1049h\033[?1004h\033[?25l\033[40m\033[2J");fflush(stdout);
  }
  ~Terminal(){
-  tcsetattr(0,TCSANOW,&old);printf("\033[0m\033[?25h\033[?1049l");fflush(stdout);
+  tcsetattr(0,TCSANOW,&old);printf("\033[?1004l\033[0m\033[?25h\033[?1049l");fflush(stdout);
  }
  void paint(Screen&screen,const View&v,bool help){
   winsize ws{};ioctl(1,TIOCGWINSZ,&ws);

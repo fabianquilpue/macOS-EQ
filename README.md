@@ -34,6 +34,8 @@ cd macOS-EQ
 
 Run `eq` or `~/.local/bin/eq` to open the display. If you see **BYPASS**, press **PLAY** to hear your adjustments.
 
+**EQ responds to the nanoKONTROL2 only when its Terminal window is active and the EQ tab is selected.** Switching apps, windows or tabs pauses MIDI input and LED updates. Audio continues with your current settings.
+
 | Control | Function |
 | --- | --- |
 | PLAY / STOP | Enable or bypass the equalizer |
@@ -45,6 +47,10 @@ Run `eq` or `~/.local/bin/eq` to open the display. If you see **BYPASS**, press 
 | MARKER ‹ / › | Shift the stereo balance left or right in 10% steps |
 | SET | Center the stereo balance |
 | `+` / `-` / `H` | Adjust the preamp or toggle help |
+
+**MIDI standby** indicates that the controller is connected and MIDI is paused. When you return to EQ, the LEDs resync. If **Pick ↑** or **Pick ↓** appears, move the fader or knob in that direction until it reaches the current setting. This prevents sudden changes in sound. EQ ignores CYCLE during use.
+
+If macOS asks for Automation access, EQ uses it to identify the active Terminal tab before the first focus event. In terminals that only report focus changes, switch away and back once to enable MIDI.
 
 Press `Q` to close the display and keep the audio running. Press `Ctrl+C` or run `eq --stop` to stop the engine and restore the previous output.
 
@@ -84,6 +90,8 @@ cd macOS-EQ
 
 Ejecuta `eq` o `~/.local/bin/eq` para abrir la interfaz. Si aparece **BYPASS**, pulsa **PLAY** para escuchar los ajustes.
 
+**EQ solo responde al nanoKONTROL2 cuando su ventana de Terminal está activa y la pestaña de EQ está seleccionada.** Al cambiar de aplicación, ventana o pestaña, EQ deja de escuchar los controles MIDI y de actualizar los LED. El audio sigue sonando con los ajustes actuales.
+
 | Control | Función |
 | --- | --- |
 | PLAY / STOP | Activar o desactivar la ecualización |
@@ -95,6 +103,10 @@ Ejecuta `eq` o `~/.local/bin/eq` para abrir la interfaz. Si aparece **BYPASS**, 
 | MARKER ‹ / › | Mover el balance a la izquierda o a la derecha en pasos del 10 % |
 | SET | Centrar el balance estéreo |
 | `+` / `-` / `H` | Ajustar el preamplificador o alternar la ayuda |
+
+**MIDI standby** indica que el controlador está conectado y el MIDI está en pausa. Al volver a EQ, los LED se sincronizan. Si aparece **Pick ↑** o **Pick ↓**, mueve el deslizador o la perilla en la dirección indicada hasta alcanzar el ajuste actual. Así evitas cambios bruscos de sonido. Durante el uso, EQ ignora el botón CYCLE.
+
+Si macOS solicita permiso de Automatización, EQ lo usa para identificar la pestaña activa de Terminal antes del primer aviso de foco. En terminales que solo informan cambios de foco, cambia de ventana y vuelve una vez para habilitar MIDI.
 
 Pulsa `Q` para cerrar la interfaz sin detener el motor de audio. Pulsa `Ctrl+C` o ejecuta `eq --stop` para detener el motor y recuperar la salida anterior.
 

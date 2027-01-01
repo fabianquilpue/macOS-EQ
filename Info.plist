@@ -3,5 +3,6 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.macos-eq.engine</string>
 <key>CFBundleName</key><string>macOS EQ</string>
+<key>NSAppleEventsUsageDescription</key><string>Check which Terminal tab is active to enable the nanoKONTROL2 only in macOS EQ.</string>
 <key>NSMicrophoneUsageDescription</key><string>Process system playback from BlackHole 2ch. No audio is recorded.</string>
 </dict></plist>

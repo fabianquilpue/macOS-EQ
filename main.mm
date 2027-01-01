@@ -49,16 +49,18 @@ int engine(){
  bool dirty=false,want=false,failed=false;
  while(!ending)@autoreleasepool{
   auto now=millis();
-  if(now>=scan){
-   if(midi.scan())midi.leds(v.state);
-   scan=now+(midi.client?1000:4000);
-  }
-  int action=midi.drain(v.state,v.midi);
+  if(now>=visible||power.sleeping||power.woke)midi.setFocus(false);
+  bool refreshLEDs=false,displayRequest=false;
+  int action=0;
   char data[128];int n=read(control,data,sizeof data);
   for(int i=0;i<n;i++){
    int k=data[i];
    if(k=='x'){suppress();ending=SIGTERM;break;}
-   if(k=='v'){
+   if(k=='b')midi.setFocus(false);
+   if(k=='v'||k=='V'){
+    // Uppercase requests renew MIDI ownership. Older displays send only 'v'.
+    displayRequest=true;
+    refreshLEDs|=midi.setFocus(k=='V'&&!power.sleeping&&!power.woke);
     if(!visible){
      for(auto&meter:audio.dsp.peak)meter.exchange(0);
      fill_n(v.levels,2,-100);
@@ -70,19 +72,21 @@ int engine(){
     action|=1;
    }
   }
-  if(action&1){
-   update();
-   static int mask=-1,solo=-2;
-   if(mask!=v.state.p.mask||solo!=v.state.solo){
-    midi.leds(v.state);mask=v.state.p.mask;solo=v.state.solo;
-   }
+  if(power.woke){power.woke=false;check=now+750;scan=0;}
+  if(now>=scan){
+   refreshLEDs|=midi.scan();
+   scan=now+(midi.client?1000:4000);
   }
+  // A fresh focus confirmation must follow queued input before it can affect sound.
+  int mask=v.state.p.mask,solo=v.state.solo;
+  if(displayRequest)action|=midi.drain(v.state,v.midi);
+  if(action&1)update();
+  if(refreshLEDs||mask!=v.state.p.mask||solo!=v.state.solo)midi.leds(v.state);
   if(action){dirty=true;store=(action&6)?now:now+250;}
   if(dirty&&now>=store){
    failed=!save(v.state);dirty=failed;store=now+1000;
    if(!failed&&(action&2))saved=now+1500;
   }
-  if(power.woke){power.woke=false;check=now+750;scan=0;midi.resetInput();midi.leds(v.state);}
   if(now>=check&&!ending&&!power.sleeping){
    audio.check(v);
    check=millis()+(audio.agg?500:2000);
@@ -105,7 +109,7 @@ int engine(){
   }
   CFRunLoopRunInMode(kCFRunLoopDefaultMode,0,true);
   pollfd io{control,POLLIN,0};
-  poll(&io,1,midi.src?6:now<visible?25:250);
+  poll(&io,1,now<visible?25:250);
  }
  audio.close();close(control);
  return dirty&&!save(v.state)?5:0;
@@ -179,18 +183,34 @@ int tui(){
  int fd=open("screen",O_RDWR|O_NONBLOCK|O_CLOEXEC);if(fd<0)return 1;
  bool stop=false,help=false,checked=false;
  {
-  Terminal term;Screen screen;View view;
+  Terminal term;TerminalFocus focus;Screen screen;View view;
   long long next=0,received=millis();size_t used=0;
-  while(!ending){
+  while(!ending)@autoreleasepool{
    auto now=millis();if(now-received>7000)break;
-   if(now>=next){message('v');next=now+50;}
    pollfd fds[]={{0,POLLIN,0},{fd,POLLIN,0}};
-   if(poll(fds,2,int(next-now))<0)continue;
+   if(poll(fds,2,int(max(0LL,next-now)))<0)continue;
    if(fds[0].revents){
-    char key;if(read(0,&key,1)!=1)break;
-    if(key==3||key=='q'||key=='Q'){stop=key==3;break;}
-    if(key=='h'||key=='H')help=!help;
-    if(key=='+'||key=='-')message(key);
+    char keys[128];
+    ssize_t n=read(0,keys,sizeof keys);
+    if(n<=0)break;
+    bool quit=false;
+    for(int i=0;i<n;i++){
+     char key=keys[i];
+     if(focus.event(key)){
+      if(!focus.active)message('b');
+      next=0;
+     }
+     if(key==3||key=='q'||key=='Q'){stop=key==3;quit=true;break;}
+     if(key=='h'||key=='H')help=!help;
+     if(key=='+'||key=='-')message(key);
+    }
+    if(quit)break;
+   }
+   now=millis();
+   if(now>=next){
+    bool active=checked&&focus.current(now,view.midi!=0);
+    message(active?'V':'v');
+    next=now+50;
    }
    if(fds[1].revents&POLLIN){
     auto n=read(fd,(char*)&view+used,sizeof view-used);
@@ -217,6 +237,7 @@ int tui(){
    }
   }
  }
+ message('b');
  close(fd);return stop||ending==SIGINT?stopEngine():0;
 }
 int main(int argc,char**argv){@autoreleasepool{
