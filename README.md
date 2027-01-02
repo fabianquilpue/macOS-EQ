@@ -30,6 +30,8 @@ cd macOS-EQ
 
 </details>
 
+The installer adds **macOS EQ Login** to **Open at Login** and replaces the old background agent. Starting at your next login, it opens the equalizer when it detects the Korg. macOS may show a notification when you first enable it.
+
 ### Controls
 
 Run `eq` or `~/.local/bin/eq` to open the display. If you see **BYPASS**, press **PLAY** to hear your adjustments.
@@ -85,6 +87,8 @@ cd macOS-EQ
 ```
 
 </details>
+
+El instalador añade **macOS EQ Login** a **Abrir al iniciar sesión** y sustituye al antiguo agente en segundo plano. A partir del próximo inicio de sesión, el ecualizador se abrirá al detectar el Korg. macOS puede mostrar un aviso al activar esta función.
 
 ### Controles
 

@@ -148,8 +148,12 @@ bool start(){
 }
 int watch(){
  Lock singleton("watch.lock");if(!singleton)return 0;
+ // A login app runs outside launchd's legacy agent. Exit after uninstall.
+ NSString *command=[NSHomeDirectory() stringByAppendingPathComponent:@".local/bin/eq"];
+ bool installed=access(command.fileSystemRepresentation,X_OK)==0;
  Midi midi;bool launched=false;
  while(!ending)@autoreleasepool{
+  if(installed&&access(command.fileSystemRepresentation,X_OK)!=0)break;
   if(!running()&&Lock("guard.lock")){
    restore();
    if(!stopped()&&!launched){

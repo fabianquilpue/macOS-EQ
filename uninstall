@@ -11,10 +11,21 @@ elif [[ ! -L "$bin" || "$(readlink "$bin")" != "$PWD/eq" ]]; then
  echo "This copy is not installed."
  exit 0
 fi
+app="$HOME/Applications/macOS EQ Login.app"
+helper="$app/Contents/MacOS/EQLogin"
+removeLogin=false
+if [[ -d "$app" && ! -L "$app" && -x "$helper" && $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == local.macos-eq.login ]]; then
+ removeLogin=true
+ if [[ $("$helper" --disable) != 0 ]]; then
+  echo "Could not remove macOS EQ Login. Check Login Items and retry."
+  exit 1
+ fi
+fi
 ./eq --stop
 if launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
  launchctl bootout "gui/$UID/$label"
 fi
 rm -f "$plist"
 if [[ -L "$bin" && "$(readlink "$bin")" == "$PWD/eq" ]]; then unlink "$bin"; fi
+if [[ "$removeLogin" == true ]]; then rm -rf "$app"; fi
 echo "Removed startup and command. Settings and BlackHole preserved."

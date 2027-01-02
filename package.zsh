@@ -6,7 +6,7 @@ cd "${0:A:h}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export COPYFILE_DISABLE=1
-tar -czf "$work/payload" eq install uninstall 'macOS EQ.command' LICENSE README.md
+tar -czf "$work/payload" eq install uninstall 'macOS EQ.command' LICENSE README.md Login.tar.gz
 checksum=$(shasum -a 256 "$work/payload" | cut -d' ' -f1)
 mkdir -p dist
 out='dist/Install macOS EQ.command'
@@ -48,10 +48,10 @@ if [[ -e "$destination" || -L "$destination" ]]; then
  [[ ! -L "$destination" && -f "$destination/.eq-installer" ]] || {
   echo "Existing folder left unchanged: $destination"; exit 1
  }
- for file in install uninstall 'macOS EQ.command' LICENSE README.md eq; do
+ for file in install uninstall 'macOS EQ.command' LICENSE README.md Login.tar.gz eq; do
   [[ ! -d "$destination/$file" && ! -L "$destination/$file" ]] || { echo "Unexpected destination: $file"; exit 1; }
  done
- for file in install uninstall 'macOS EQ.command' LICENSE README.md eq; do
+ for file in install uninstall 'macOS EQ.command' LICENSE README.md Login.tar.gz eq; do
   mv -f "$work/app/$file" "$destination/$file"
  done
 else

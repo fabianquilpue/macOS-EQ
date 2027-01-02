@@ -11,7 +11,7 @@ if [[ -f "$plist" ]]; then
  target=$(plutil -extract ProgramArguments.0 raw "$plist")
  [[ "$target" == "$PWD/eq" ]] || { echo "Another macOS EQ installation owns $plist"; exit 1; }
 fi
-if [[ -f Makefile ]]; then make eq; fi
+if [[ -f Makefile ]]; then make eq Login.tar.gz; fi
 [[ -x ./eq ]] || { echo "Missing eq executable."; exit 1; }
 if [[ ${1:-} != --local && ! -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ]]; then
  if ! ./eq --probe | grep -q 'BlackHole yes'; then
@@ -22,24 +22,29 @@ if [[ ${1:-} != --local && ! -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver 
   /usr/local/bin/brew install --cask blackhole-2ch
  fi
 fi
-mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents"
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-plutil -create xml1 "$tmp"
-plutil -insert Label -string "$label" "$tmp"
-plutil -insert ProgramArguments -array "$tmp"
-plutil -insert ProgramArguments.0 -string "$PWD/eq" "$tmp"
-plutil -insert ProgramArguments.1 -json '"--watch"' "$tmp"
-plutil -insert RunAtLoad -bool YES "$tmp"
-plutil -insert KeepAlive -bool YES "$tmp"
-plutil -insert ProcessType -string Interactive "$tmp"
-plutil -lint "$tmp"
-/usr/bin/install -m 600 "$tmp" "$plist"
-if [[ ! -L "$bin" ]]; then ln -s "$PWD/eq" "$bin"; fi
-if ! launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
- if ! launchctl bootstrap "gui/$UID" "$plist"; then
-  echo "Installed, but startup registration failed. Run $bin manually and check login items."
+mkdir -p "$HOME/.local/bin" "$HOME/Applications"
+app="$HOME/Applications/macOS EQ Login.app"
+helper="$app/Contents/MacOS/EQLogin"
+if [[ -e "$app" || -L "$app" ]]; then
+ if [[ -L "$app" || ! -x "$helper" || $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") != local.macos-eq.login ]]; then
+  echo "Existing application left unchanged: $app"
   exit 1
  fi
+else
+ work=$(mktemp -d "$HOME/Applications/.eq-login.XXXXXXXX")
+ trap 'rm -rf "$work"' EXIT
+ tar -xzf Login.tar.gz -C "$work"
+ codesign --verify --strict "$work/macOS EQ Login.app"
+ mv "$work/macOS EQ Login.app" "$app"
 fi
-echo "Installed. Run eq or ~/.local/bin/eq"
+if [[ ! -L "$bin" ]]; then ln -s "$PWD/eq" "$bin"; fi
+# Retire the legacy agent only after Ventura confirms the login item.
+if [[ $("$helper" --enable) != 1 || $("$helper" --status) != 1 ]]; then
+ echo "Check macOS EQ Login in System Settings → General → Login Items, then run the installer again."
+ exit 1
+fi
+if [[ -f "$plist" ]]; then
+ # The current watcher can finish its session. The new one starts at next login.
+ rm "$plist"
+fi
+echo "Installed. Run eq or ~/.local/bin/eq. Automatic detection starts at next login."

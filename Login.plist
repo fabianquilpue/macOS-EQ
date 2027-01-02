@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>macOS EQ Login</string>
+<key>CFBundleIdentifier</key><string>local.macos-eq.login</string>
+<key>CFBundleExecutable</key><string>EQLogin</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
